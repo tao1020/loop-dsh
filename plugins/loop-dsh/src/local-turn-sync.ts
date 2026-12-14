@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { type ConfigStore, type HostSyncMode, normalizeSyncMode } from "./config.js";
+import { type ConfigStore, effectiveSessionSyncMode, type HostSyncMode, normalizeSyncMode } from "./config.js";
 import { DaemonDrainingError, DaemonUpgradeRequired, type DaemonReceipt } from "./daemon-manager.js";
 import { WorkspaceNotReadyError, type LocalWorkspace } from "./workspace-routing.js";
 import { type CordisLikeContext, type SessionRuntimeContext, LOOP_RUNTIME_SOURCE_KIND } from "./runtime-bridge.js";
@@ -186,7 +186,7 @@ export class LocalTurnSyncClient {
   get lastSyncError(): string | undefined {
     const config = this.configStore.read();
     for (const [sessionId, failure] of this.syncFailures) {
-      if (failure.identity !== this.identity() || config.enabled === false || config.sessionSyncModes[sessionId] === "local_only") {
+      if (failure.identity !== this.identity() || config.enabled === false || effectiveSessionSyncMode(config, sessionId) === "local_only") {
         this.syncFailures.delete(sessionId);
       } else return failure.error;
     }
@@ -203,7 +203,7 @@ export class LocalTurnSyncClient {
 
   getSessionSyncMode(dshSessionId: string): HostSyncMode {
     const config = this.configStore.read();
-    return config.sessionSyncModes[dshSessionId] ?? "synced";
+    return effectiveSessionSyncMode(config, dshSessionId);
   }
 
   private identity(): string {
@@ -375,7 +375,7 @@ export class LocalTurnSyncClient {
   async syncLocalTurn(input: LocalTurnSyncInput, isCurrent: () => boolean = () => true): Promise<LocalTurnSyncResponse> {
     const config = this.configStore.read();
     const effectiveMode = normalizeSyncMode(
-      config.sessionSyncModes[input.dshSessionId] === "local_only"
+      effectiveSessionSyncMode(config, input.dshSessionId) === "local_only"
         ? "local_only"
         : input.syncMode ?? this.getSessionSyncMode(input.dshSessionId),
     );
@@ -411,13 +411,13 @@ export class LocalTurnSyncClient {
     // Daemon discovery may await process/network I/O. A disconnect, workspace
     // change, or privacy switch made meanwhile must take effect before upload.
     const current = this.configStore.read();
-    if (!isCurrent() || current.enabled === false || current.sessionSyncModes[input.dshSessionId] === "local_only" ||
+    if (!isCurrent() || current.enabled === false || effectiveSessionSyncMode(current, input.dshSessionId) === "local_only" ||
       current.binding?.agentId !== config.binding?.agentId || current.binding?.serverUrl !== config.binding?.serverUrl ||
       current.binding?.workspaceId !== config.binding?.workspaceId ||
       current.binding?.ownerMemberId !== config.binding?.ownerMemberId ||
       current.connectionGeneration !== config.connectionGeneration ||
       (binding && !sourceOwned())) {
-      return { synced: false, syncMode: current.sessionSyncModes[input.dshSessionId] ?? effectiveMode };
+      return { synced: false, syncMode: effectiveSessionSyncMode(current, input.dshSessionId) };
     }
     const clientMessageId = input.clientMessageId?.trim() || `dsh-local-${randomUUID()}`;
     const response = await this.fetchImpl(
@@ -566,7 +566,7 @@ export class LocalTurnSyncClient {
       const next = (queues.get(input.dshSessionId) ?? Promise.resolve()).then(async () => {
         for (let attempt = 0; !disposed && identity() === acceptedIdentity; attempt++) {
           const config = this.configStore.read();
-          if (config.enabled === false || config.sessionSyncModes[input.dshSessionId] === "local_only") return;
+          if (config.enabled === false || effectiveSessionSyncMode(config, input.dshSessionId) === "local_only") return;
           try {
             if (this.getWorkspace && !conversationPrepared) {
               const bindings = await this.listBindings(undefined, input.dshSessionId);
@@ -623,7 +623,7 @@ export class LocalTurnSyncClient {
       }
       const config = this.configStore.read();
       const agentId = config.binding?.agentId;
-      if (!agentId || config.enabled === false || config.sessionSyncModes[sessionId] === "local_only") {
+      if (!agentId || config.enabled === false || effectiveSessionSyncMode(config, sessionId) === "local_only") {
         localTurnActive.delete(sessionId);
         loopOwnedTurns.delete(sessionId);
         pendingAssistant.delete(sessionId);

@@ -14,7 +14,7 @@ for (const outage of ["http", "live-unavailable", "upgrade", "absent"] as const)
 test(`a prolonged ${outage} daemon outage retains input order and message IDs, exposes waiting state, and recovers`, async () => {
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-sync-recovery-"));
   const configStore = new ConfigStore(root);
-  configStore.update(config => ({ ...config, binding: { serverUrl: "https://loop.example", workspaceId: "workspace", machineId: "machine", machineName: "Machine", agentId: "agent", agentName: "Agent", isSuperAgent: true } }));
+  configStore.update(config => ({ ...config, sessionSyncModes: { local: "synced" }, binding: { serverUrl: "https://loop.example", workspaceId: "workspace", machineId: "machine", machineName: "Machine", agentId: "agent", agentName: "Agent", isSuperAgent: true } }));
   let listener!: (...args: unknown[]) => void;
   let unavailable = true;
   const attempts: string[] = [], accepted: string[] = [], errors: Error[] = [];

@@ -382,7 +382,7 @@ test("restart classifies persistent current local, native and foreign Agent sess
 test("persistent native and foreign sessions never upload a local UI turn using the selected SuperAgent", async () => {
   for (const kind of ["local", "native", "foreign"] as const) {
     const f = fixture();
-    f.configStore.update(config => ({ ...config, binding: { ...config.binding!, ownerMemberId: "owner" } }));
+    f.configStore.update(config => ({ ...config, sessionSyncModes: { local: "synced" }, binding: { ...config.binding!, ownerMemberId: "owner" } }));
     const hostKey = ["sk1", Buffer.from("agent").toString("base64url"), "", Buffer.from("local").toString("base64url"), Buffer.from("host").toString("base64url")].join(":");
     const persisted = [{ agentId: kind === "foreign" ? "worker" : "agent", dshSessionId: "local", loopScopeKey: kind === "local" ? hostKey : "native-scope", syncMode: "synced" as const, updatedAt: "now" }];
     let posts = 0;
@@ -420,6 +420,7 @@ test("ownership discovery cannot admit after disconnect, generation change or st
 
 test("disposing local sync observation while ownership is loading prevents its write", async () => {
   const f = fixture();
+  f.configStore.update(config => ({ ...config, sessionSyncModes: { local: "synced" } }));
   let resolve!: (response: Response) => void;
   let posts = 0;
   let current = true;

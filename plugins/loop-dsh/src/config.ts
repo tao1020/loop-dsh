@@ -123,6 +123,16 @@ export function normalizeSyncMode(mode: string | undefined): HostSyncMode {
   throw new Error(`Unsupported syncMode "${mode}"; expected "synced" or "local_only"`);
 }
 
+/** Host-created sessions stay local unless the owner explicitly opts a session in. */
+export const DEFAULT_SESSION_SYNC_MODE: HostSyncMode = "local_only";
+
+export function effectiveSessionSyncMode(
+  config: Pick<LoopDshConfig, "sessionSyncModes">,
+  dshSessionId: string,
+): HostSyncMode {
+  return config.sessionSyncModes[dshSessionId] ?? DEFAULT_SESSION_SYNC_MODE;
+}
+
 export function defaultPluginStateDir(override?: string, env: NodeJS.ProcessEnv = process.env): string {
   const explicit = (override ?? "").trim() || (env.LOOP_DSH_STATE_DIR ?? "").trim();
   if (explicit) {

@@ -16,6 +16,50 @@ import {
 } from "../src/index.js";
 import { createMockHttpAttachmentRouter, type MockHttpAttachment } from "./helpers/http-attachment-server.js";
 
+test("host-created sessions stay local by default until explicitly opted in", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-default-local-"));
+  const store = new ConfigStore(root);
+  store.update(config => ({
+    ...config,
+    sessionSyncModes: {},
+    binding: { serverUrl: "https://loop.example", workspaceId: "workspace", machineId: "machine", machineName: "Machine", agentId: "agent", agentName: "Agent", ownerMemberId: "owner", isSuperAgent: true },
+  }));
+  const receipt: DaemonReceipt = { schemaVersion: 1, desktopApiVersion: 2, instanceId: "test", pid: process.pid, baseUrl: "http://127.0.0.1:12345", controlToken: "test" };
+  const uploads: Array<Record<string, unknown>> = [];
+  const client = new LocalTurnSyncClient({
+    configStore: store,
+    resolveReceipt: () => receipt,
+    fetchImpl: async (_url, options) => {
+      if (options?.method === "GET") return Response.json({ bindings: [] });
+      uploads.push(JSON.parse(String(options?.body)));
+      return Response.json({ synced: true, syncMode: "synced", messageId: "msg_1" });
+    },
+  });
+  let listener!: (...args: unknown[]) => void;
+  const dispose = client.attachCordisSessionListener({ on: (_event, callback) => { listener = callback; return () => {}; } }, () => false);
+  try {
+    assert.equal(client.getSessionSyncMode("local"), "local_only");
+    const direct = await client.syncLocalTurn({ agentId: "agent", dshSessionId: "local", role: "user", content: "default private" });
+    assert.equal(direct.synced, false);
+    assert.equal(direct.syncMode, "local_only");
+    listener({ id: "local" }, { type: "user/message", data: { id: "u1", content: "listener private", source: { kind: "user" } } });
+    listener({ id: "local" }, { type: "assistant/message", data: { message: { id: "a1", content: [{ type: "text", text: "reply" }] } } });
+    listener({ id: "local" }, { type: "turn/end", data: { turn: 1, reason: { kind: "completed" } } });
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(uploads.length, 0, "unset sessions never upload local turns");
+
+    store.update(config => ({ ...config, sessionSyncModes: { local: "synced" } }));
+    assert.equal(client.getSessionSyncMode("local"), "synced");
+    const optedIn = await client.syncLocalTurn({ agentId: "agent", dshSessionId: "local", role: "user", content: "explicitly shared" });
+    assert.equal(optedIn.synced, true);
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0]?.content, "explicitly shared");
+  } finally {
+    dispose();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("local privacy changes persist offline and fence uploads already discovering the daemon", async () => {
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-private-race-"));
   const store = new ConfigStore(root);
@@ -31,7 +75,7 @@ test("local privacy changes persist offline and fence uploads already discoverin
       fetchImpl: async () => { uploads++; return Response.json({ synced: true, syncMode: "synced" }); },
     });
     for (const privacy of ["local_only", "disconnected"] as const) {
-      store.update(config => ({ ...config, enabled: true, sessionSyncModes: {} }));
+      store.update(config => ({ ...config, enabled: true, sessionSyncModes: { private: "synced" } }));
       const syncing = client.syncLocalTurn({ agentId: "agent", dshSessionId: "private", role: "user", content: "private contents" });
       store.update(config => privacy === "local_only"
         ? { ...config, sessionSyncModes: { private: "local_only" } }
@@ -54,7 +98,7 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 test("local turns freeze their Loop destination and distinguish a durable queued ACK", async () => {
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-outbox-"));
   const store = new ConfigStore(root);
-  store.update(config => ({ ...config, binding: { serverUrl: "https://loop.example", workspaceId: "workspace", machineId: "machine", machineName: "Machine", agentId: "agent", agentName: "Agent", ownerMemberId: "owner", isSuperAgent: true } }));
+  store.update(config => ({ ...config, sessionSyncModes: { local: "synced" }, binding: { serverUrl: "https://loop.example", workspaceId: "workspace", machineId: "machine", machineName: "Machine", agentId: "agent", agentName: "Agent", ownerMemberId: "owner", isSuperAgent: true } }));
   const receipt: DaemonReceipt = { schemaVersion: 1, desktopApiVersion: 2, instanceId: "test", pid: process.pid, baseUrl: "http://127.0.0.1:12345", controlToken: "test" };
   const requests: Record<string, unknown>[] = [];
   let existingTarget = "dm:@original-owner";
@@ -88,7 +132,7 @@ test("local turns freeze their Loop destination and distinguish a durable queued
 test("the host retries transient daemon absence with the same message identity and cancels private retries", async () => {
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-outbox-retry-"));
   const store = new ConfigStore(root);
-  store.update(config => ({ ...config, binding: { serverUrl: "https://loop.example", workspaceId: "workspace", machineId: "machine", machineName: "Machine", agentId: "agent", agentName: "Agent", isSuperAgent: true } }));
+  store.update(config => ({ ...config, sessionSyncModes: { local: "synced", private: "synced" }, binding: { serverUrl: "https://loop.example", workspaceId: "workspace", machineId: "machine", machineName: "Machine", agentId: "agent", agentName: "Agent", isSuperAgent: true } }));
   const receipt: DaemonReceipt = { schemaVersion: 1, desktopApiVersion: 2, instanceId: "test", pid: process.pid, baseUrl: "http://127.0.0.1:12345", controlToken: "test" };
   let listener!: (...args: unknown[]) => void;
   const requests: Record<string, unknown>[] = [];
@@ -132,8 +176,9 @@ test("pending final replies respect turn completion, privacy, identity and nativ
   const dispose = client.attachCordisSessionListener({ on: (_event, callback) => { listener = callback; return () => {}; } }, () => false);
   const emit = (session: string, type: string, data: Record<string, unknown> = {}) => listener({ id: session }, { type, data });
   try {
-    for (const scenario of ["cancelled", "error", "max-tokens", "interrupted", "reasoning-only", "tool-concluded", "private", "reconnected", "loop-owned", "next-step", "completed"]) {
-      store.update(config => ({ ...config, enabled: true, binding, sessionSyncModes: {} }));
+    const scenarios = ["cancelled", "error", "max-tokens", "interrupted", "reasoning-only", "tool-concluded", "private", "reconnected", "loop-owned", "next-step", "completed"];
+    for (const scenario of scenarios) {
+      store.update(config => ({ ...config, enabled: true, binding, sessionSyncModes: Object.fromEntries(scenarios.map(id => [id, "synced" as const])) }));
       emit(scenario, "turn/start", { turn: 1 });
       emit(scenario, "user/message", { id: `user-${scenario}`, content: "Local request", source: { kind: "user" } });
       await new Promise(resolve => setTimeout(resolve, 10));
@@ -441,6 +486,7 @@ test("LocalTurnSyncClient forwards local turns, suppresses loop-runtime echoes, 
     const store = new ConfigStore(join(workDir, "state"));
     store.update((cfg) => ({
       ...cfg,
+      sessionSyncModes: { "sess-1": "synced" },
       binding: {
         serverUrl: "https://loop.pingcap.cn",
         workspaceId: "wsp_1",

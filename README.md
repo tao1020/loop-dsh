@@ -25,7 +25,7 @@
 5. **Attach `deepseek-harness` Runtime & Bidirectional Session Sync**:
    - Attaches over pure HTTP/SSE to `http://127.0.0.1:<port>/api/local/v1/runtimes/deepseek-harness/attachments` using `X-Loop-Control-Token` so Loop dispatches agent turns directly into live DSH sessions with `LOOP_EXEC_*` and Loop MCP injected;
    - Admits host-created root sessions through the native daemon before first-turn tool capture, preserving their chosen model and cwd. Subagents inherit scoped parent tools; business permissions and actor attribution stay Loop-owned.
-   - Syncs local DSH user/assistant turns to `/api/local/v1/runtimes/deepseek-harness/local-turns` with Origin Fencing (preventing self-echo wakes while still waking `@`-mentioned teammates), maps incoming Loop channels (direct `@mention`), threads, and DMs into matching DSH workspaces via `host.conversation.resolve`, and provides per-session `synced` / `local_only` mode controls.
+   - Syncs local DSH user/assistant turns to `/api/local/v1/runtimes/deepseek-harness/local-turns` with Origin Fencing (preventing self-echo wakes while still waking `@`-mentioned teammates), maps incoming Loop channels (direct `@mention`), threads, and DMs into matching DSH workspaces via `host.conversation.resolve`, and provides per-session `synced` / `local_only` mode controls. Host-created sessions default to `local_only`: connecting for Loop-hosted models does not upload local conversations unless a session is explicitly switched to `synced`.
 
 ## CLI Usage
 
