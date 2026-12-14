@@ -53,6 +53,9 @@ export const en = {
   sharedTarget: "Also shared with", stopSharing: "Stop sharing with this target",
   syncHelp: "Sessions stay local by default. Turn on Sync to Loop per session to share its messages.",
   managePrivacy: "Choose which sessions sync", privacyHelp: "Local only stops automatic chat sync. Explicit requests to Loop can still send the content needed for that action.",
+  syncSwitchLabel: "Loop sync", syncSwitchTitle: "Sync this session to Loop",
+  syncSwitchOffHelp: "Off: this session stays local; messages are not synced to Loop.",
+  syncSwitchOnHelp: "On: local messages in this session are synced to Loop. Turn off to stop syncing.",
   connectionOptions: "Manage connection", changeServer: "Change server", changeServerHelp: "Changing servers requires signing in again. Your existing conversations are kept.",
   disconnectHelp: "Disconnect Loop from this DSH. Local conversations are kept; automatic synchronization pauses.",
   confirmDisconnect: "Disconnect Loop?", keepConnection: "Keep connected", back: "Back", returnChat: "Back to chat", reload: "Reload", pageUnsupported: "This Loop server did not grant embedded page sign-in. Once the server is updated, authorize this app again.", pageAuthorization: "Sign in through your browser to view this page in DSH.", pageLoading: "Loading Loop…", pageSlow: "Loading is taking longer than expected. Reload to try again.",
@@ -94,6 +97,9 @@ export const zh: Record<keyof typeof en, string> = {
   sharedTarget: "同时共享到", stopSharing: "停止向此目标共享",
   syncHelp: "会话默认仅保留在本地；需要对某个会话开启“同步到 Loop”才会共享消息。",
   managePrivacy: "管理会话同步", privacyHelp: "“仅本地”关闭聊天的自动同步；主动让 Agent 操作 Loop 时，仍会发送该操作所需的内容。",
+  syncSwitchLabel: "Loop 同步", syncSwitchTitle: "把当前会话同步到 Loop",
+  syncSwitchOffHelp: "关闭：当前会话仅保留在本地，不同步到 Loop。",
+  syncSwitchOnHelp: "开启：当前会话之后的本地消息会同步到 Loop。关闭即可停止同步。",
   connectionOptions: "连接管理", changeServer: "更换服务", changeServerHelp: "更换服务后需要重新登录。已有会话会保留。",
   disconnectHelp: "断开此 DSH 与 Loop 的连接，暂停自动同步。本地会话不会删除。",
   confirmDisconnect: "断开 Loop 连接？", keepConnection: "保持连接", back: "返回", returnChat: "返回聊天", reload: "重新加载", pageUnsupported: "当前 Loop 服务端没有提供面板登录授权。服务端更新后，可点下方按钮重新授权。", pageAuthorization: "请在系统浏览器中授权，完成后即可在这里查看此页面。", pageLoading: "正在加载 Loop…", pageSlow: "加载时间较长，可以重新加载。",
@@ -135,6 +141,18 @@ export function LoopReferenceChip({ node, interactive, openReference }: { node: 
 }
 
 const fieldStyle: CSSProperties = { display: "block", width: "100%", boxSizing: "border-box", padding: 8, margin: "6px 0 12px", font: "inherit", color: "inherit", background: "transparent", border: "1px solid #8886", borderRadius: 6 };
+
+const SESSION_SYNC_EVENT = "loop-dsh/session-sync-mode";
+const loopSyncSwitchStyles = `
+.loop-sync-switch{display:inline-flex;align-items:center;gap:6px;font-size:.8rem;white-space:nowrap;color:inherit;cursor:pointer;user-select:none}
+.loop-sync-switch[data-disabled=true]{opacity:.55;cursor:default}
+.loop-sync-switch input{appearance:none;-webkit-appearance:none;width:28px;height:16px;border-radius:999px;background:#8886;position:relative;transition:background .15s;cursor:inherit;margin:0;flex:none;border:0}
+.loop-sync-switch input::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;transition:transform .15s;box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.loop-sync-switch input:checked{background:var(--dsw-alias-state-business-primary,#4c8bf5)}
+.loop-sync-switch input:checked::after{transform:translateX(12px)}
+.loop-sync-switch input:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4c8bf5);outline-offset:2px}
+.loop-sync-error{color:#d9534f;font-weight:600}
+`;
 
 const loopUiStyles = `
 .loop-settings{max-width:680px;padding:24px;box-sizing:border-box;font-size:14px;line-height:1.6;color:var(--dsw-alias-label-primary,inherit)}
@@ -195,7 +213,10 @@ function LocalSessionsPanel({ t, call }: PanelProps) {
           onChange: (event: { target: { value: string } }) => {
             const syncMode = event.target.value;
             setBusy(true); setError("");
-            void call("session-sync-mode", { dshSessionId: selected.dshSessionId, syncMode }).then(() => refresh())
+            void call("session-sync-mode", { dshSessionId: selected.dshSessionId, syncMode }).then(() => {
+              window.dispatchEvent(new Event(SESSION_SYNC_EVENT));
+              return refresh();
+            })
               .catch(failure => setError(failure instanceof Error ? failure.message : String(failure))).finally(() => setBusy(false));
           } }, h("option", { value: "synced" }, t("syncedMode")), h("option", { value: "local_only" }, t("localOnlyMode"))),
         h("p", { className: "loop-muted" }, t("privacyHelp")),
@@ -207,6 +228,78 @@ function LocalSessionsPanel({ t, call }: PanelProps) {
               .then(() => refresh()).catch(failure => setError(String(failure))).finally(() => setBusy(false));
           } }, t("stopSharing"))) : null) : null),
     error ? h("p", { role: "alert", className: "loop-error" }, error) : null);
+}
+
+interface ComposerSyncSwitchProps {
+  sessionId?: string;
+  useSession: <T>(selector: (session: { subagent?: unknown }) => T) => T;
+  call: Call;
+  t: PanelProps["t"];
+}
+
+function ComposerSyncSwitch({ sessionId, useSession, call, t }: ComposerSyncSwitchProps): ReactNode {
+  const isSubagent = Boolean(useSession(session => session.subagent));
+  const target = sessionId && !isSubagent ? sessionId : "";
+  const [mode, setMode] = useState<"synced" | "local_only" | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const sequence = useRef(0);
+  const active = useRef("");
+  useEffect(() => {
+    active.current = target;
+    setMode(undefined); setBusy(false); setError("");
+    const load = () => {
+      if (!target) return;
+      const token = ++sequence.current;
+      void call<{ syncMode: "synced" | "local_only" }>("session-sync-state", { dshSessionId: target }).then(state => {
+        if (active.current === target && sequence.current === token) {
+          setMode(state.syncMode);
+          setError("");
+        }
+      }).catch(failure => {
+        if (active.current === target && sequence.current === token) setError(failure instanceof Error ? failure.message : String(failure));
+      });
+    };
+    load();
+    window.addEventListener(SESSION_SYNC_EVENT, load);
+    return () => {
+      active.current = "";
+      sequence.current++;
+      window.removeEventListener(SESSION_SYNC_EVENT, load);
+    };
+  }, [target, call]);
+  if (!target) return null;
+  const checked = mode === "synced";
+  const title = error ? `${t("syncSwitchTitle")}: ${error}` : checked ? t("syncSwitchOnHelp") : t("syncSwitchOffHelp");
+  const toggle = async () => {
+    if (!mode || busy || active.current !== target) return;
+    const next = checked ? "local_only" : "synced";
+    setBusy(true); setError("");
+    try {
+      await call("session-sync-mode", { dshSessionId: target, syncMode: next });
+      if (active.current === target) {
+        setMode(next);
+        window.dispatchEvent(new Event(SESSION_SYNC_EVENT));
+      }
+    } catch (failure) {
+      if (active.current === target) setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      if (active.current === target) setBusy(false);
+    }
+  };
+  return h("label", { className: "loop-sync-switch", title, "data-disabled": String(!mode || busy) },
+    h("style", null, loopSyncSwitchStyles),
+    h("input", {
+      type: "checkbox",
+      role: "switch",
+      "aria-label": t("syncSwitchTitle"),
+      "aria-checked": checked,
+      checked,
+      disabled: !mode || busy,
+      onChange: () => void toggle(),
+    }),
+    h("span", null, t("syncSwitchLabel")),
+    error ? h("span", { className: "loop-sync-error", role: "alert", title: error }, "!") : null);
 }
 
 export function connectionPresentation(view?: ConnectionView): { label: LocaleKey; connected: boolean } {
@@ -876,6 +969,10 @@ export function apply(ctx: ClientContext): void {
     name: "settings.section", id: "loop-dsh", order: 35, label: () => t("title"),
     locale: namespace, inject: () => ({ call }),
   }, LoopPanel));
+  ctx.slots.inject("conversation.input.left", () => ctx.slots.register({
+    name: "conversation.input.left", id: "@pingkai/loop-dsh/sync", order: -5,
+    label: () => t("syncSwitchLabel"), locale: namespace, inject: () => ({ call }),
+  }, ComposerSyncSwitch));
   for (const page of loopPages) {
     ctx.slots.inject("main", () => ctx.slots.register({
       name: "main", key: loopPanelId(page), locale: namespace,

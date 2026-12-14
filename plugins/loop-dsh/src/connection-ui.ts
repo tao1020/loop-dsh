@@ -34,7 +34,7 @@ export class ConnectionUiController {
   private mutation?: string;
   private closed = false;
 
-  constructor(private readonly service: Pick<LoopDshService, "getStatus" | "configure" | "loginAndBootstrap" | "disconnect" | "ensureConnected" | "upgradeDaemon" | "listLocalSessions" | "sessionResourceOrigin" | "setSessionAssociation" | "resolveSessionAssociation" | "setSessionSyncMode" | "readCatalog" | "catalogReference" | "pageSession">) {}
+  constructor(private readonly service: Pick<LoopDshService, "getStatus" | "configure" | "loginAndBootstrap" | "disconnect" | "ensureConnected" | "upgradeDaemon" | "listLocalSessions" | "sessionResourceOrigin" | "setSessionAssociation" | "resolveSessionAssociation" | "setSessionSyncMode" | "getSessionSyncMode" | "readCatalog" | "catalogReference" | "pageSession">) {}
 
   private async snapshot(): Promise<ConnectionView> {
     return { status: await this.service.getStatus(), login: { ...this.login } };
@@ -157,6 +157,10 @@ export class ConnectionUiController {
           if (typeof input.dshSessionId !== "string" || !input.dshSessionId.trim()) throw new Error("dshSessionId is required");
           if (input.syncMode !== "synced" && input.syncMode !== "local_only") throw new Error("Invalid session sync mode");
           return { ok: true, value: await this.mutate("session privacy", () => this.service.setSessionSyncMode(input.dshSessionId as string, input.syncMode as "synced" | "local_only")) };
+        }
+        case "session-sync-state": {
+          if (typeof input.dshSessionId !== "string" || !input.dshSessionId.trim()) throw new Error("dshSessionId is required");
+          return { ok: true, value: { syncMode: this.service.getSessionSyncMode(input.dshSessionId as string) } };
         }
         case "login-with-token": {
           if (input.serverUrl !== undefined && typeof input.serverUrl !== "string") throw new Error("serverUrl must be a string");
