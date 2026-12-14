@@ -65,9 +65,15 @@ function canSyncSessionTitle(
  */
 export function isLocalSourceSession(agentId: string, sessionId: string, bindings: HostSessionBinding[], context?: SessionRuntimeContext): boolean {
   if (context && (!context.hostSessionOnly || context.agentId !== agentId)) return false;
-  const hostKey = ["sk1", Buffer.from(agentId).toString("base64url"), "", Buffer.from(sessionId).toString("base64url"), Buffer.from("host").toString("base64url")].join(":");
-  return bindings.filter(binding => binding.dshSessionId === sessionId).every(binding =>
-    binding.agentId === agentId && (binding.loopScopeKey === hostKey || binding.loopScopeKey === `${agentId}:host-session:${sessionId}`));
+  const hostKey = (id: string) => ["sk1", Buffer.from(id).toString("base64url"), "", Buffer.from(sessionId).toString("base64url"), Buffer.from("host").toString("base64url")].join(":");
+  // Host-session bindings left behind by a previous Loop Agent (for example
+  // after the Agent was recreated) are stale and must not block the session
+  // from being admitted by the current Agent. Native conversations owned by
+  // another Agent remain foreign and still block admission.
+  const relevant = bindings.filter(binding => binding.dshSessionId === sessionId &&
+    (binding.agentId === agentId || binding.loopScopeKey !== hostKey(binding.agentId)));
+  return relevant.every(binding =>
+    binding.agentId === agentId && (binding.loopScopeKey === hostKey(agentId) || binding.loopScopeKey === `${agentId}:host-session:${sessionId}`));
 }
 
 export interface UpsertBindingInput {

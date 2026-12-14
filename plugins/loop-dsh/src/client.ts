@@ -54,6 +54,7 @@ export const en = {
   syncHelp: "Sessions stay local by default. Turn on Sync to Loop per session to share its messages.",
   managePrivacy: "Choose which sessions sync", privacyHelp: "Local only stops automatic chat sync. Explicit requests to Loop can still send the content needed for that action.",
   syncSwitchLabel: "Loop sync", syncSwitchTitle: "Sync this session to Loop",
+  syncSwitchOn: "On", syncSwitchOff: "Off",
   syncSwitchOffHelp: "Off: this session stays local; messages are not synced to Loop.",
   syncSwitchOnHelp: "On: local messages in this session are synced to Loop. Turn off to stop syncing.",
   connectionOptions: "Manage connection", changeServer: "Change server", changeServerHelp: "Changing servers requires signing in again. Your existing conversations are kept.",
@@ -98,6 +99,7 @@ export const zh: Record<keyof typeof en, string> = {
   syncHelp: "会话默认仅保留在本地；需要对某个会话开启“同步到 Loop”才会共享消息。",
   managePrivacy: "管理会话同步", privacyHelp: "“仅本地”关闭聊天的自动同步；主动让 Agent 操作 Loop 时，仍会发送该操作所需的内容。",
   syncSwitchLabel: "Loop 同步", syncSwitchTitle: "把当前会话同步到 Loop",
+  syncSwitchOn: "开启", syncSwitchOff: "关闭",
   syncSwitchOffHelp: "关闭：当前会话仅保留在本地，不同步到 Loop。",
   syncSwitchOnHelp: "开启：当前会话之后的本地消息会同步到 Loop。关闭即可停止同步。",
   connectionOptions: "连接管理", changeServer: "更换服务", changeServerHelp: "更换服务后需要重新登录。已有会话会保留。",
@@ -144,13 +146,12 @@ const fieldStyle: CSSProperties = { display: "block", width: "100%", boxSizing: 
 
 const SESSION_SYNC_EVENT = "loop-dsh/session-sync-mode";
 const loopSyncSwitchStyles = `
-.loop-sync-switch{display:inline-flex;align-items:center;gap:6px;font-size:.8rem;white-space:nowrap;color:inherit;cursor:pointer;user-select:none}
-.loop-sync-switch[data-disabled=true]{opacity:.55;cursor:default}
-.loop-sync-switch input{appearance:none;-webkit-appearance:none;width:28px;height:16px;border-radius:999px;background:#8886;position:relative;transition:background .15s;cursor:inherit;margin:0;flex:none;border:0}
-.loop-sync-switch input::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;transition:transform .15s;box-shadow:0 1px 2px rgba(0,0,0,.25)}
-.loop-sync-switch input:checked{background:var(--dsw-alias-state-business-primary,#4c8bf5)}
-.loop-sync-switch input:checked::after{transform:translateX(12px)}
-.loop-sync-switch input:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4c8bf5);outline-offset:2px}
+.loop-sync-toggle{display:inline-flex;align-items:center;gap:.35rem;font:inherit;font-size:.78rem;line-height:1.2;white-space:nowrap;color:inherit;background:var(--dsw-alias-bg-base);border:1px solid var(--dsw-alias-border-l2,currentColor);border-radius:999px;padding:.15rem .6rem;min-height:1.5rem;cursor:pointer}
+.loop-sync-toggle::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:#9a9a9a;flex:none}
+.loop-sync-toggle[aria-pressed=true]{border-color:var(--dsw-alias-state-business-primary,#4c8bf5);color:var(--dsw-alias-state-business-primary,#4c8bf5)}
+.loop-sync-toggle[aria-pressed=true]::before{background:var(--dsw-alias-state-business-primary,#4c8bf5)}
+.loop-sync-toggle:disabled{opacity:.55;cursor:default}
+.loop-sync-toggle:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4c8bf5);outline-offset:2px}
 .loop-sync-error{color:#d9534f;font-weight:600}
 `;
 
@@ -287,18 +288,18 @@ function ComposerSyncSwitch({ sessionId, useSession, call, t }: ComposerSyncSwit
       if (active.current === target) setBusy(false);
     }
   };
-  return h("label", { className: "loop-sync-switch", title, "data-disabled": String(!mode || busy) },
+  return h("span", { className: "loop-sync-switch", title, "data-disabled": String(!mode || busy) },
     h("style", null, loopSyncSwitchStyles),
-    h("input", {
-      type: "checkbox",
-      role: "switch",
+    h("button", {
+      type: "button",
+      className: "loop-sync-toggle",
       "aria-label": t("syncSwitchTitle"),
-      "aria-checked": checked,
-      checked,
+      "aria-pressed": checked,
       disabled: !mode || busy,
-      onChange: () => void toggle(),
-    }),
-    h("span", null, t("syncSwitchLabel")),
+      title: `${title}`,
+      onClick: () => void toggle(),
+    },
+    `${t("syncSwitchLabel")} · ${checked ? t("syncSwitchOn") : t("syncSwitchOff")}`),
     error ? h("span", { className: "loop-sync-error", role: "alert", title: error }, "!") : null);
 }
 

@@ -132,7 +132,10 @@ export class LoopModelCatalog {
         const profile = { displayName: `Loop · ${entry.name || entry.model}`, api, baseURL:this.baseURL(receipt), models: [{ id:entry.model, name:modelName,
           ...compatibility,
           ...(entry.contextWindow && entry.contextWindow > 0 ? {contextWindow:entry.contextWindow} : {}),
-          ...(entry.inputModalities?.length ? {input:entry.inputModalities} : {}) }] };
+          // Loop's profile omits input_modalities for most models. Declaring
+          // text+image is what lets DSH send images at all; a gateway that
+          // cannot serve them refuses per request instead of failing silently.
+          input: entry.inputModalities?.length ? entry.inputModalities : ["text", "image"] }] };
         const previous = this.routes.get(route);
         if (previous) { previous.release.replace(profile); previous.entry = entry; }
         else this.routes.set(route,{entry, release:providers.register(route,profile)});

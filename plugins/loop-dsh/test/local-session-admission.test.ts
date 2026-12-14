@@ -68,20 +68,13 @@ test("loaded idle history does not reserve native authorization on creation or r
   } finally { await admission.dispose(); f.clean(); }
 });
 
-test("input waits for release and fresh admission before model tool capture", async () => {
+test("admitted input stays attached across idle and is reused by the next turn", async () => {
   const f = fixture();
   idleHost(f.agent);
-  let finishRelease!: () => void;
   const calls: string[] = [];
-  let held = false;
   const admission = new LocalSessionAdmission({ ...f, resolveReceipt: async () => f.receipt, fetchImpl: async (url, options) => {
     const id = JSON.parse(String(options?.body)).dshSessionId;
-    if (String(url).endsWith("/release")) {
-      calls.push("release");
-      if (held) await new Promise<void>(resolve => { finishRelease = resolve; });
-      f.contexts.delete(id);
-      return Response.json({ attached: false });
-    }
+    if (String(url).endsWith("/release")) { calls.push("release"); f.contexts.delete(id); return Response.json({ attached: false }); }
     calls.push("attach"); f.ready(id);
     return Response.json({ attached: true, dshSessionId: id });
   } });
@@ -89,23 +82,16 @@ test("input waits for release and fresh admission before model tool capture", as
     await f.emit("agent/inbox/inserted", { agent: f.agent });
     await f.agent.whenIdle();
     assert.equal(f.contexts.get("local")?.hostSessionOnly, true);
-    held = true;
     await f.emit("agent/status", { agent: f.agent, status: "idle" });
     await tick();
     await f.emit("agent/inbox/inserted", { agent: f.agent });
-    let mayCapture = false;
-    const pending = f.agent.whenIdle().then(() => { mayCapture = true; });
-    await tick();
-    assert.equal(mayCapture, false);
-    assert.deepEqual(calls, ["attach", "release"]);
-    held = false; finishRelease();
-    await pending;
+    await f.agent.whenIdle();
     assert.equal(f.contexts.get("local")?.hostSessionOnly, true);
-    assert.deepEqual(calls, ["attach", "release", "attach"]);
+    assert.deepEqual(calls, ["attach"], "idle release must not drop the admitted Loop context");
   } finally { await admission.dispose(); f.clean(); }
 });
 
-test("active descendants retain root authority and can readmit their original root", async () => {
+test("active descendants retain root authority and reuse the persistent root attachment", async () => {
   const f = fixture();
   idleHost(f.agent);
   const child: DshAgentHandle = { ...f.agent, status: "running", session: { id: "child", header: { cwd: f.root, origin: "subagent", parentSession: "local" } } };
@@ -125,10 +111,34 @@ test("active descendants retain root authority and can readmit their original ro
     idleHost(child);
     await f.emit("agent/status", { agent: child, status: "idle" });
     await tick();
-    assert.deepEqual(released, ["local"]);
+    assert.deepEqual(released, [], "idle descendants keep the admitted root context alive");
     await f.emit("agent/inbox/inserted", { agent: child });
     await child.whenIdle();
-    assert.deepEqual(attached, ["local", "local"], "a child never mints a distinct root authority");
+    assert.deepEqual(attached, ["local"], "a child reuses the root authority without minting another");
+  } finally { await admission.dispose(); f.clean(); }
+});
+
+test("stale bindings from a previous Loop Agent never block the current Agent's local admission", async () => {
+  const f = fixture();
+  idleHost(f.agent);
+  let attached = 0;
+  const admission = new LocalSessionAdmission({ ...f,
+    resolveReceipt: async () => f.receipt,
+    resolveBindings: async () => [{
+      agentId: "old-agent", dshSessionId: "local", loopScopeKey: "sk1:b2xkLWFnZW50::bG9jYWw:aG9zdA",
+      syncMode: "synced", updatedAt: "now",
+    }],
+    fetchImpl: async (url, options) => {
+      const id = JSON.parse(String(options?.body)).dshSessionId;
+      if (String(url).endsWith("/release")) return Response.json({ attached: false });
+      attached++; f.ready(id); return Response.json({ attached: true, dshSessionId: id });
+    },
+  });
+  try {
+    await f.emit("agent/inbox/inserted", { agent: f.agent });
+    await f.agent.whenIdle();
+    assert.equal(attached, 1);
+    assert.equal(f.contexts.get("local")?.hostSessionOnly, true);
   } finally { await admission.dispose(); f.clean(); }
 });
 

@@ -65,9 +65,6 @@ export class LocalSessionAdmission {
       this.disposers.push(options.ctx.on("agent/inbox/inserted", ({ agent }: { agent: DshAgentHandle }) => {
         this.prepareInput(agent);
       }));
-      this.disposers.push(options.ctx.on("agent/status", ({ agent, status }: { agent: DshAgentHandle; status: string }) => {
-        if (status === "idle") this.releaseIdleRoot(agent);
-      }));
       this.disposers.push(options.ctx.on("agent/disposed", ({ agent }: { agent: DshAgentHandle }) => {
         void this.remove(agent.session.id);
         this.releaseIdleRoot(agent);
@@ -291,7 +288,6 @@ export class LocalSessionAdmission {
       // Loaded history is not active execution. Reconnecting must not allocate
       // a native Process for every root the host has ever opened.
       const all = this.options.ctx.agents?.list?.() ?? [];
-      for (const agent of all) this.releaseIdleRoot(agent);
       const agents = all.filter(agent => agent.session.header?.origin !== "subagent" && this.rootBusy(agent));
       for (let offset = 0; offset < agents.length; offset += 4) {
         await Promise.all(agents.slice(offset, offset + 4).map(agent => this.ensure(agent)));

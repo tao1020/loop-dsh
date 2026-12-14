@@ -30,6 +30,7 @@ test("Loop model metadata uses public provider registration; requests retain exa
     assert.equal(profile.displayName,"Loop · My model");
     assert.equal(profile.models[0].name,"My model (deepseek-v4-pro)");
     assert.equal(profile.models[0].contextWindow,64000);
+    assert.deepEqual(profile.models[0].input,["text","image"],"Loop omits inputModalities, so image input must be declared for the model picker and pi-ai");
     assert.doesNotMatch(JSON.stringify(profile),/private-control|one-token|two-token/);
     const agent={session:{id:"session-one"},model:{current:()=>({provider:route,model:"deepseek-v4-pro"})}} as DshAgentHandle;
     assert.deepEqual(catalog.selection(agent),{modelProfileId:"profile",model:"deepseek-v4-pro"});
