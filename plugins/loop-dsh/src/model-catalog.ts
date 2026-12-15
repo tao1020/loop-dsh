@@ -140,6 +140,9 @@ export class LoopModelCatalog {
           // Loop forwards to upstream providers through its own gateway, whose
           // first token can take far longer than pi-ai's five-minute default.
           streamIdleTimeoutMs: LOOP_STREAM_IDLE_TIMEOUT_MS,
+          // Each model gets its own route, so the DeepSeek routes can default
+          // to High without changing the other Loop models' default effort.
+          ...(/deepseek/i.test(`${entry.id} ${entry.model}`) ? { reasoning: "high" } : {}),
           models: [{ id:entry.model, name:modelName,
           ...compatibility,
           ...(entry.contextWindow && entry.contextWindow > 0 ? {contextWindow:entry.contextWindow} : {}),
