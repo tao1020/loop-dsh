@@ -13,6 +13,9 @@ interface ModelEntry extends LoopModelSelection {
   };
 }
 
+/** Reasoning models behind Loop's gateway can wait well past pi-ai's 5-minute default for a first token. */
+export const LOOP_STREAM_IDLE_TIMEOUT_MS = 900_000;
+
 /** UI metadata only. The native admission supplies a model ID to Loop; Loop
  * owns authorization, credentials and execution through its existing Process.
  * No model inventory or provider configuration is inserted into prompts.
@@ -121,7 +124,11 @@ export class LoopModelCatalog {
             maxTokensField: contract.output_token_field,
             requiresReasoningContentOnAssistantMessages: contract.assistant_tool_call_reasoning_replay === "required",
             ...(contract.id === "chat_completions_deepseek_v4_thinking_v1" ? {
-              thinkingFormat: "deepseek", supportsDeveloperRole: false, supportsStrictMode: false,
+              // "deepseek" sends a top-level `thinking` object, which Loop's
+              // resolver rejects as an unknown field. "openai" expresses the
+              // same reasoning request as the standard `reasoning_effort`
+              // field that Loop already accepts.
+              thinkingFormat: "openai", supportsDeveloperRole: false, supportsStrictMode: false,
             } : {}),
           },
           ...(Object.keys(contract.reasoning_effort_map).length ? { reasoningEfforts: contract.reasoning_effort_map } : {}),
@@ -129,7 +136,11 @@ export class LoopModelCatalog {
         // A profile name may describe its provider (and be shared by several
         // models). Keep the actual model visible without changing its route.
         const modelName = entry.name && entry.name !== entry.model ? `${entry.name} (${entry.model})` : entry.model;
-        const profile = { displayName: `Loop · ${entry.name || entry.model}`, api, baseURL:this.baseURL(receipt), models: [{ id:entry.model, name:modelName,
+        const profile = { displayName: `Loop · ${entry.name || entry.model}`, api, baseURL:this.baseURL(receipt),
+          // Loop forwards to upstream providers through its own gateway, whose
+          // first token can take far longer than pi-ai's five-minute default.
+          streamIdleTimeoutMs: LOOP_STREAM_IDLE_TIMEOUT_MS,
+          models: [{ id:entry.model, name:modelName,
           ...compatibility,
           ...(entry.contextWindow && entry.contextWindow > 0 ? {contextWindow:entry.contextWindow} : {}),
           // Loop's profile omits input_modalities for most models. Declaring

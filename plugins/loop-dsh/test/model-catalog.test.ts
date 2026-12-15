@@ -31,6 +31,7 @@ test("Loop model metadata uses public provider registration; requests retain exa
     assert.equal(profile.models[0].name,"My model (deepseek-v4-pro)");
     assert.equal(profile.models[0].contextWindow,64000);
     assert.deepEqual(profile.models[0].input,["text","image"],"Loop omits inputModalities, so image input must be declared for the model picker and pi-ai");
+    assert.equal(profile.streamIdleTimeoutMs,900000,"Loop gateway needs more than pi-ai's five-minute stream idle default");
     assert.doesNotMatch(JSON.stringify(profile),/private-control|one-token|two-token/);
     const agent={session:{id:"session-one"},model:{current:()=>({provider:route,model:"deepseek-v4-pro"})}} as DshAgentHandle;
     assert.deepEqual(catalog.selection(agent),{modelProfileId:"profile",model:"deepseek-v4-pro"});
@@ -54,7 +55,7 @@ test("Loop model metadata uses public provider registration; requests retain exa
     assert.equal(updated.compat.supportsStore,false);
     assert.equal(updated.compat.maxTokensField,"max_tokens");
     assert.equal(updated.compat.requiresReasoningContentOnAssistantMessages,true);
-    assert.equal(updated.compat.thinkingFormat,"deepseek");
+    assert.equal(updated.compat.thinkingFormat,"openai","Loop rejects the top-level thinking object sent by the deepseek format");
     assert.deepEqual(updated.reasoningEfforts,{low:"high",high:"high",max:"max"});
     delete entries[0]!.chatCompletionsCompatibilityProfile;
     await catalog.refresh();
