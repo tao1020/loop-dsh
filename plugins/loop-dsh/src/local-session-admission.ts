@@ -1,5 +1,5 @@
 import { isAbsolute } from "node:path";
-import type { LoopModelSelection } from "./model-catalog.js";
+import { isLoopModelProvider, type LoopModelSelection } from "./model-catalog.js";
 
 import type { ConfigStore } from "./config.js";
 import type { DaemonReceipt } from "./daemon-manager.js";
@@ -7,6 +7,8 @@ import { isLocalSourceSession, type HostSessionBinding } from "./local-turn-sync
 import type { CordisLikeContext, DshAgentHandle, RuntimeBridge } from "./runtime-bridge.js";
 
 const MAX_ADMISSION_ATTEMPTS = 3;
+/** The daemon may deliver `session/open` just after the attach response. */
+const DEFAULT_CONTEXT_WAIT_MS = 3_000;
 
 interface LocalSessionRequest {
   serverUrl: string;
@@ -16,6 +18,8 @@ interface LocalSessionRequest {
   cwd: string;
   modelSelection?: Partial<LoopModelSelection>;
 }
+/** The host's selected route, as reported to the pre-step waterfall. */
+interface SelectedModelRoute { provider?: string; model?: string }
 interface Attachment {
   identity: string;
   request: LocalSessionRequest;
@@ -36,6 +40,7 @@ export interface LocalSessionAdmissionOptions {
   resolveBindings(sessionId: string): Promise<HostSessionBinding[]>;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  contextWaitMs?: number;
   modelSelection?(agent: DshAgentHandle): LoopModelSelection | undefined;
   onError?: (error: string) => void;
 }
@@ -65,6 +70,17 @@ export class LocalSessionAdmission {
       this.disposers.push(options.ctx.on("agent/inbox/inserted", ({ agent }: { agent: DshAgentHandle }) => {
         this.prepareInput(agent);
       }));
+      // Request headers are prepared synchronously, so the Loop credential must
+      // already be installed when the step reaches them. This waterfall runs
+      // after the step captured its tools and before any model request, which
+      // makes it the last place an asynchronous admission can still help.
+      this.disposers.push(options.ctx.on("agent/pre-step", async (
+        { agent, modelSelection, signal }: { agent: DshAgentHandle; modelSelection?: SelectedModelRoute; signal?: AbortSignal },
+        next: () => Promise<unknown>,
+      ) => {
+        await this.admitSelectedModel(agent, modelSelection, signal);
+        return next();
+      }, { global: true }));
       this.disposers.push(options.ctx.on("agent/disposed", ({ agent }: { agent: DshAgentHandle }) => {
         void this.remove(agent.session.id);
         this.releaseIdleRoot(agent);
@@ -123,6 +139,24 @@ export class LocalSessionAdmission {
     } catch { /* An existing host activity owns its own preparation boundary. */ }
   }
 
+  /** A Loop-managed model cannot reach Loop's gateway without this session's
+   * short-lived credential, which only an admission installs. Switching the
+   * model in an already-created session never re-runs creation and can skip
+   * the inbox hook, so install it here before the step prepares its request.
+   */
+  private async admitSelectedModel(
+    agent: DshAgentHandle | undefined,
+    selection: SelectedModelRoute | undefined,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (this.disposed || !agent || !isLoopModelProvider(selection?.provider) || signal?.aborted) return;
+    const root = this.root(agent);
+    if (!root || this.options.bridge.getSessionContext(root.session.id)?.loopEnv?.LOOP_DSH_MCP_TOKEN) return;
+    try {
+      await this.ensure(root, signal, { retryExhausted: true });
+    } catch { /* Admission reports its own failure prompt; the step still decides. */ }
+  }
+
   get lastError(): string | undefined {
     if (!this.identity()) return;
     for (const [id, entry] of this.attachments) if (entry.ready && !this.options.bridge.getSessionContext(id)) {
@@ -147,7 +181,7 @@ export class LocalSessionAdmission {
       config.binding.agentId, this.options.bridge.currentDaemonInstanceId]);
   }
 
-  async ensure(agent: DshAgentHandle, signal?: AbortSignal): Promise<void> {
+  async ensure(agent: DshAgentHandle, signal?: AbortSignal, options: { retryExhausted?: boolean } = {}): Promise<void> {
     // A daemon session/open sets this before its agent factory emits created.
     // The adapter copies the parent's existing capability into subagent scopes;
     // descendants never mint a separate daemon authority through this path.
@@ -172,7 +206,8 @@ export class LocalSessionAdmission {
         await this.remove(sessionId);
         return this.ensure(agent, signal);
       }
-      if (previous.ready || previous.retryAt > Date.now() || previous.attempts >= MAX_ADMISSION_ATTEMPTS) return previous.promise;
+      if (previous.ready || previous.retryAt > Date.now() ||
+        (previous.attempts >= MAX_ADMISSION_ATTEMPTS && !options.retryExhausted)) return previous.promise;
       if (!previous.retryAt) return previous.promise;
     } else if (previous) {
       await this.remove(sessionId);
@@ -209,8 +244,17 @@ export class LocalSessionAdmission {
         if (!response.ok) throw new Error(`Daemon admission returned HTTP ${response.status}`);
         const result = await response.json() as { attached?: boolean; dshSessionId?: string };
         if (entry.controller.signal.aborted || signal?.aborted || this.identity() !== identity) return;
-        if (!result.attached || result.dshSessionId !== sessionId || !this.options.bridge.getSessionContext(sessionId)?.hostSessionOnly) {
+        if (!result.attached || result.dshSessionId !== sessionId) {
           throw new Error("Daemon did not finish installing local session tools");
+        }
+        // The attach response can precede the streamed `session/open`. Wait for
+        // the installed context so the caller (and the first request headers)
+        // never observes a half-admitted session.
+        const deadline = Date.now() + (this.options.contextWaitMs ?? DEFAULT_CONTEXT_WAIT_MS);
+        while (!this.options.bridge.getSessionContext(sessionId)?.hostSessionOnly) {
+          if (entry.controller.signal.aborted || signal?.aborted || this.identity() !== identity) return;
+          if (Date.now() >= deadline) throw new Error("Daemon did not finish installing local session tools");
+          await new Promise<void>(resolve => { setTimeout(resolve, 25).unref?.(); });
         }
         entry.ready = true;
         this.failures.delete(sessionId);

@@ -13,6 +13,16 @@ interface ModelEntry extends LoopModelSelection {
   };
 }
 
+/** DSH provider prefix for Loop-managed models. A selected Loop model needs
+ * this session's short-lived Loop credential, which only a daemon admission
+ * installs; the route name itself carries no authority.
+ */
+export const LOOP_MODEL_PROVIDER_PREFIX = "loop-model-";
+
+export function isLoopModelProvider(provider: string | undefined): boolean {
+  return typeof provider === "string" && provider.startsWith(LOOP_MODEL_PROVIDER_PREFIX);
+}
+
 /** Reasoning models behind Loop's gateway can wait well past pi-ai's 5-minute default for a first token. */
 export const LOOP_STREAM_IDLE_TIMEOUT_MS = 900_000;
 
@@ -39,7 +49,7 @@ export class LoopModelCatalog {
     loadPiAiPlugin?: () => Promise<unknown>;
   }) {
     this.disposeHeaders = options.ctx.on?.("llm-pi-ai/request-headers", (call: {provider:string;model:string;sessionId?:string;baseURL:string}, headers:Headers, next:()=>Headers) => {
-      if (!call.provider.startsWith("loop-model-")) return next();
+      if (!isLoopModelProvider(call.provider)) return next();
       const route = this.routes.get(call.provider), receipt = this.receipt;
       if (this.disposed || !route || !receipt || this.identity() !== this.boundIdentity || call.model !== route.entry.model ||
           call.baseURL !== this.baseURL(receipt)) throw new Error("This Loop model connection changed. Reconnect Loop and select the model again.");

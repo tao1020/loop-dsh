@@ -30,7 +30,7 @@ function fixture() {
   const receipt = { schemaVersion: 1, desktopApiVersion: 2, instanceId: "daemon", pid: process.pid, baseUrl: "http://127.0.0.1:32123", controlToken: "control" };
   return { root, configStore, ctx, agent, agents, bridge, contexts, opening, ready, receipt,
     resolveBindings: async () => [],
-    emit: async (event: string, payload: unknown) => { await listeners.get(event)?.(payload); },
+    emit: async (event: string, payload: unknown, ...rest: unknown[]) => { await listeners.get(event)?.(payload, ...rest); },
     clean: () => rmSync(root, { recursive: true, force: true }),
   };
 }
@@ -308,7 +308,7 @@ test("disposal cancels pending admission and releases only its original destinat
 
 test("a successful HTTP status without installed host services is never reported ready", async () => {
   const f = fixture();
-  const admission = new LocalSessionAdmission({ ...f, resolveReceipt: async () => f.receipt, fetchImpl: async url => Response.json({ attached: String(url).endsWith("/attach"), dshSessionId: "local" }) });
+  const admission = new LocalSessionAdmission({ ...f, contextWaitMs: 20, resolveReceipt: async () => f.receipt, fetchImpl: async url => Response.json({ attached: String(url).endsWith("/attach"), dshSessionId: "local" }) });
   try {
     await admission.ensure(f.agent);
     assert.match(admission.lastError!, /Loop tools are unavailable/);
@@ -472,5 +472,62 @@ test("native stream retirement readmits only a live, previously admitted local s
     f.configStore.update(config => ({ ...config, enabled: false }));
     await admission.recover("local");
     assert.equal(attached.length, 2, "host disposal and disconnect prevent recovery");
+  } finally { await admission.dispose(); f.clean(); }
+});
+
+test("switching to a Loop-managed model admits the session before its first step", async () => {
+  const f = fixture();
+  const attached: string[] = [];
+  const admission = new LocalSessionAdmission({ ...f, resolveReceipt: async () => f.receipt, fetchImpl: async (url, options) => {
+    const { dshSessionId: id } = JSON.parse(String(options?.body));
+    if (String(url).endsWith("/release")) { f.contexts.delete(id); return Response.json({ attached: false }); }
+    attached.push(id); f.ready(id);
+    return Response.json({ attached: true, dshSessionId: id });
+  } });
+  try {
+    let continued = 0;
+    const decision = { kind: "enter", messages: [] };
+    const next = async () => { continued++; return decision; };
+    // The session was created with another provider, so no admission ran yet.
+    await f.emit("agent/pre-step", { agent: f.agent, modelSelection: { provider: "loop-model-abc", model: "deepseek-v4-pro" }, signal: new AbortController().signal }, next);
+    assert.deepEqual(attached, ["local"], "a Loop-managed route must install its credential before the step");
+    assert.equal(f.contexts.get("local")?.hostSessionOnly, true);
+    assert.equal(continued, 1, "the step decision is preserved");
+    assert.equal(admission.lastError, undefined);
+    // An already-admitted session reuses its credential without another attach.
+    await f.emit("agent/pre-step", { agent: f.agent, modelSelection: { provider: "loop-model-abc", model: "deepseek-v4-pro" }, signal: new AbortController().signal }, next);
+    assert.deepEqual(attached, ["local"]);
+    // Providers that are not Loop-managed never allocate a Loop session.
+    f.contexts.delete("local");
+    await f.emit("agent/pre-step", { agent: f.agent, modelSelection: { provider: "anthropic", model: "claude" }, signal: new AbortController().signal }, next);
+    assert.deepEqual(attached, ["local"], "ordinary providers must not be admitted");
+    assert.equal(continued, 3);
+  } finally { await admission.dispose(); f.clean(); }
+});
+
+test("admission waits for the streamed session/open before reporting ready", async () => {
+  const f = fixture();
+  const admission = new LocalSessionAdmission({ ...f, contextWaitMs: 2_000, resolveReceipt: async () => f.receipt, fetchImpl: async (url, options) => {
+    const { dshSessionId: id } = JSON.parse(String(options?.body));
+    if (String(url).endsWith("/release")) { f.contexts.delete(id); return Response.json({ attached: false }); }
+    // The attach response precedes the streamed session/open.
+    setTimeout(() => f.ready(id), 60);
+    return Response.json({ attached: true, dshSessionId: id });
+  } });
+  try {
+    await admission.ensure(f.agent);
+    assert.equal(f.contexts.get("local")?.hostSessionOnly, true, "ready means the credential is already installed");
+    assert.equal(admission.lastError, undefined);
+  } finally { await admission.dispose(); f.clean(); }
+});
+
+test("an admission that never installs tools is still bounded", async () => {
+  const f = fixture();
+  const admission = new LocalSessionAdmission({ ...f, contextWaitMs: 120, resolveReceipt: async () => f.receipt, fetchImpl: async url => Response.json({ attached: String(url).endsWith("/attach"), dshSessionId: "local" }) });
+  try {
+    const started = Date.now();
+    await admission.ensure(f.agent);
+    assert.ok(Date.now() - started >= 100, "the wait must not spin forever");
+    assert.match(admission.lastError!, /Loop tools are unavailable/);
   } finally { await admission.dispose(); f.clean(); }
 });
