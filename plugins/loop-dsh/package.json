@@ -1,6 +1,6 @@
 {
   "name": "@pingkai/loop-dsh",
-  "version": "2.1.13",
+  "version": "2.1.14",
   "description": "Unified DeepSeek Harness host runtime bridge and OAuth bootstrap plugin for Loop",
   "type": "module",
   "main": "./dist/index.js",
