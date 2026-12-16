@@ -81,11 +81,45 @@ export class LocalSessionAdmission {
         await this.admitSelectedModel(agent, modelSelection, signal);
         return next();
       }, { global: true }));
+      // Auxiliary model calls (for example session-title generation) reach the
+      // adapter without an agent/pre-step waterfall. Their request headers are
+      // still prepared synchronously, so admit the owning session before the
+      // stream reaches the pi-ai adapter whenever a Loop-managed route is used.
+      this.disposers.push(options.ctx.on("llm/stream", (
+        streamOptions: { provider?: string; sessionId?: string; signal?: AbortSignal },
+        next: () => AsyncIterable<unknown>,
+      ) => {
+        if (!isLoopModelProvider(streamOptions?.provider) || !streamOptions?.sessionId) return next();
+        return this.streamAfterAdmission(streamOptions.sessionId, streamOptions.signal, next);
+      }, { global: true }));
       this.disposers.push(options.ctx.on("agent/disposed", ({ agent }: { agent: DshAgentHandle }) => {
         void this.remove(agent.session.id);
         this.releaseIdleRoot(agent);
       }));
     }
+  }
+
+  /** Defer the downstream stream until the Loop session credential is installed. */
+  private async *streamAfterAdmission(
+    sessionId: string,
+    signal: AbortSignal | undefined,
+    next: () => AsyncIterable<unknown>,
+  ): AsyncIterable<unknown> {
+    await this.admitForModelCall(sessionId, signal);
+    yield* next();
+  }
+
+  /** Install this session's Loop context before a non-step model call targets a Loop route. */
+  private async admitForModelCall(sessionId: string, signal?: AbortSignal): Promise<void> {
+    if (this.disposed || signal?.aborted) return;
+    if (this.options.bridge.getSessionContext(sessionId)?.loopEnv?.LOOP_DSH_MCP_TOKEN) return;
+    const agent = this.options.ctx.agents?.get?.(sessionId);
+    if (!agent) return;
+    const root = this.root(agent);
+    if (!root || this.options.bridge.getSessionContext(root.session.id)?.loopEnv?.LOOP_DSH_MCP_TOKEN) return;
+    try {
+      await this.ensure(root, signal, { retryExhausted: true });
+    } catch { /* The request headers report the missing capability if admission fails. */ }
   }
 
   private busy(agent: DshAgentHandle): boolean {

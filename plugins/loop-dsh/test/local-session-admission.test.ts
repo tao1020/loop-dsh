@@ -28,7 +28,7 @@ function fixture() {
   const bridge = { isConnected: true, currentDaemonInstanceId: "daemon", hasRuntimeSession: (id: string) => opening.has(id) || contexts.has(id), getSessionContext: (id: string) => contexts.get(id) };
   const ready = (id: string) => contexts.set(id, { hostSessionOnly: true, agentId: "agent", loopScopeKey: `agent:host:${id}`, loopEnv: {}, baseInstructions: "", developerInstructions: "" });
   const receipt = { schemaVersion: 1, desktopApiVersion: 2, instanceId: "daemon", pid: process.pid, baseUrl: "http://127.0.0.1:32123", controlToken: "control" };
-  return { root, configStore, ctx, agent, agents, bridge, contexts, opening, ready, receipt,
+  return { root, configStore, ctx, agent, agents, bridge, contexts, opening, ready, receipt, listeners,
     resolveBindings: async () => [],
     emit: async (event: string, payload: unknown, ...rest: unknown[]) => { await listeners.get(event)?.(payload, ...rest); },
     clean: () => rmSync(root, { recursive: true, force: true }),
@@ -502,6 +502,57 @@ test("switching to a Loop-managed model admits the session before its first step
     await f.emit("agent/pre-step", { agent: f.agent, modelSelection: { provider: "anthropic", model: "claude" }, signal: new AbortController().signal }, next);
     assert.deepEqual(attached, ["local"], "ordinary providers must not be admitted");
     assert.equal(continued, 3);
+  } finally { await admission.dispose(); f.clean(); }
+});
+
+test("an auxiliary stream on a Loop-managed model admits the session before the adapter runs", async () => {
+  const f = fixture();
+  const attached: string[] = [];
+  const admission = new LocalSessionAdmission({ ...f, resolveReceipt: async () => f.receipt, fetchImpl: async (url, options) => {
+    const { dshSessionId: id } = JSON.parse(String(options?.body));
+    if (String(url).endsWith("/release")) { f.contexts.delete(id); return Response.json({ attached: false }); }
+    attached.push(id);
+    f.contexts.set(id, {
+      hostSessionOnly: true, agentId: "agent", loopScopeKey: `agent:host:${id}`,
+      loopEnv: { LOOP_DSH_MCP_TOKEN: "session-token" }, baseInstructions: "", developerInstructions: "",
+    });
+    return Response.json({ attached: true, dshSessionId: id });
+  } });
+  try {
+    const next = () => {
+      let seenContext: SessionRuntimeContext | undefined;
+      return {
+        contextAtNext: () => seenContext,
+        iterable: (async function* () {
+          seenContext = f.contexts.get("local");
+          yield { type: "text-delta", index: 0, text: "ok" };
+        })(),
+      };
+    };
+    const run = async (provider: string) => {
+      const gate = next();
+      const iterable = f.listeners.get("llm/stream")!(
+        { provider, model: "deepseek-v4-pro", sessionId: "local", signal: new AbortController().signal },
+        () => gate.iterable,
+      );
+      const chunks = [];
+      for await (const chunk of iterable) chunks.push(chunk);
+      return { chunks, contextAtNext: gate.contextAtNext() };
+    };
+
+    const first = await run("loop-model-abc");
+    assert.deepEqual(attached, ["local"], "the title request must install its Loop credential before the adapter");
+    assert.equal(first.contextAtNext?.loopEnv.LOOP_DSH_MCP_TOKEN, "session-token");
+    assert.deepEqual(first.chunks, [{ type: "text-delta", index: 0, text: "ok" }]);
+
+    // An already-admitted session reuses its credential without another attach.
+    await run("loop-model-abc");
+    assert.deepEqual(attached, ["local"]);
+
+    // Ordinary providers never allocate a Loop session.
+    f.contexts.delete("local");
+    await run("anthropic");
+    assert.deepEqual(attached, ["local"]);
   } finally { await admission.dispose(); f.clean(); }
 });
 
