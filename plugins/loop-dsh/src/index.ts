@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { LoopDshService, type LoopDshServiceOptions } from "./service.js";
 import type { CordisLikeContext } from "./runtime-bridge.js";
 import { CONNECTION_UI_CHANNEL, ConnectionUiController, type UiRpcResult } from "./connection-ui.js";
+import { installLoopModelFetch } from "./loop-model-fetch.js";
 
 export * from "./config.js";
 export * from "./daemon-manager.js";
@@ -55,6 +56,9 @@ export function apply(ctx: DshPluginContext, config: CordisPluginConfig = {}): v
 
   const service = new LoopDshService(options);
   ctx.provide?.("loopDsh", service);
+
+  const releaseLoopModelFetch = installLoopModelFetch();
+  if (ctx.effect) ctx.effect(() => releaseLoopModelFetch, "loop-dsh: Loop model transport");
 
   void service.start();
 

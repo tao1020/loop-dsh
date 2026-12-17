@@ -146,14 +146,19 @@ const fieldStyle: CSSProperties = { display: "block", width: "100%", boxSizing: 
 
 const SESSION_SYNC_EVENT = "loop-dsh/session-sync-mode";
 const loopSyncSwitchStyles = `
-.loop-sync-toggle{display:inline-flex;align-items:center;gap:.35rem;font:inherit;font-size:.78rem;line-height:1.2;white-space:nowrap;color:inherit;background:var(--dsw-alias-bg-base);border:1px solid var(--dsw-alias-border-l2,currentColor);border-radius:999px;padding:.15rem .6rem;min-height:1.5rem;cursor:pointer}
-.loop-sync-toggle::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:#9a9a9a;flex:none}
-.loop-sync-toggle[aria-pressed=true]{border-color:var(--dsw-alias-state-business-primary,#4c8bf5);color:var(--dsw-alias-state-business-primary,#4c8bf5)}
-.loop-sync-toggle[aria-pressed=true]::before{background:var(--dsw-alias-state-business-primary,#4c8bf5)}
+.loop-sync-toggle{display:inline-flex;align-items:center;justify-content:center;width:1.75rem;height:1.75rem;padding:0;box-sizing:border-box;font:inherit;line-height:1;color:var(--dsw-alias-label-secondary,#6b7280);background:transparent;border:1px solid var(--dsw-alias-border-l2,#c7c7cc);border-radius:.45rem;cursor:pointer;transition:color .15s,border-color .15s,background-color .15s}
+.loop-sync-toggle:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,#8881)}
+.loop-sync-toggle svg{display:block;width:1.05rem;height:1.05rem}
+.loop-sync-toggle[aria-pressed=true]{color:var(--dsw-alias-state-business-primary,#4c8bf5);border-color:var(--dsw-alias-state-business-primary,#4c8bf5);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#4c8bf5) 10%,transparent)}
 .loop-sync-toggle:disabled{opacity:.55;cursor:default}
 .loop-sync-toggle:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4c8bf5);outline-offset:2px}
 .loop-sync-error{color:#d9534f;font-weight:600}
 `;
+const LOOP_SYNC_ICON_PATHS = [
+  "M7 4.8C5.5 5.8 4.4 8.6 4 11.8C3.7 15 5.6 17.6 8.8 18.8C12.2 20 16.5 19.4 18.8 16.8C21 14.2 21 10.4 18.6 8C16.4 5.8 12.8 5.4 9.4 5.2C8.5 5.1 7.6 4.9 7 4.8Z",
+  "M7.4 8.4C9 8 11.4 8.2 13.4 8.8C15.2 9.3 16.8 10 17.8 11.2C18.8 13 17.6 15.4 16 16.6C14 18 10.6 18 8.6 17C6.6 15.8 5.4 13.6 5.4 11.6C5.4 10.2 6.2 9 7.4 8.4Z",
+  "M7.2 4.8C7.4 6.2 8.4 7.6 9.8 8.4C11 9 12.6 9.4 14 9.0",
+];
 
 const loopUiStyles = `
 .loop-settings{max-width:680px;padding:24px;box-sizing:border-box;font-size:14px;line-height:1.6;color:var(--dsw-alias-label-primary,inherit)}
@@ -293,13 +298,16 @@ function ComposerSyncSwitch({ sessionId, useSession, call, t }: ComposerSyncSwit
     h("button", {
       type: "button",
       className: "loop-sync-toggle",
-      "aria-label": t("syncSwitchTitle"),
+      "aria-label": `${t("syncSwitchLabel")} · ${checked ? t("syncSwitchOn") : t("syncSwitchOff")}`,
       "aria-pressed": checked,
       disabled: !mode || busy,
       title: `${title}`,
       onClick: () => void toggle(),
     },
-    `${t("syncSwitchLabel")} · ${checked ? t("syncSwitchOn") : t("syncSwitchOff")}`),
+    h("svg", {
+      viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.5,
+      strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true,
+    }, ...LOOP_SYNC_ICON_PATHS.map(d => h("path", { key: d, d })))),
     error ? h("span", { className: "loop-sync-error", role: "alert", title: error }, "!") : null);
 }
 
