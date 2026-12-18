@@ -29,6 +29,15 @@ export const LOOP_STREAM_IDLE_TIMEOUT_MS = 900_000;
 /** Keep the OpenAI SDK's header-wait timeout above DSH's idle watchdog so the watchdog owns a stalled call. */
 export const LOOP_REQUEST_TIMEOUT_MS = LOOP_STREAM_IDLE_TIMEOUT_MS + 60_000;
 
+/**
+ * Loop's hosted gateway can hold a failed upstream attempt for minutes before
+ * returning a 504 `upstream.timeout`, so DSH's default five retries can stall
+ * one agent step for 20-40 minutes. Keep one retry on Loop routes: a degraded
+ * gateway then ends the step with a visible error within a bounded window and
+ * the user can switch models or resend instead of waiting out five cycles.
+ */
+export const LOOP_RETRY_POLICY = Object.freeze({ mode: "normal" as const, maxRetries: 1 });
+
 /** UI metadata only. The native admission supplies a model ID to Loop; Loop
  * owns authorization, credentials and execution through its existing Process.
  * No model inventory or provider configuration is inserted into prompts.
@@ -154,6 +163,7 @@ export class LoopModelCatalog {
           // first token can take far longer than pi-ai's five-minute default.
           streamIdleTimeoutMs: LOOP_STREAM_IDLE_TIMEOUT_MS,
           timeoutMs: LOOP_REQUEST_TIMEOUT_MS,
+          retryPolicy: LOOP_RETRY_POLICY,
           // Each model gets its own route, so the DeepSeek routes can default
           // to High without changing the other Loop models' default effort.
           ...(/deepseek/i.test(`${entry.id} ${entry.model}`) ? { reasoning: "high" } : {}),

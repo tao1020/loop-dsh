@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigStore } from "../src/config.js";
-import { LOOP_REQUEST_TIMEOUT_MS, LoopModelCatalog } from "../src/model-catalog.js";
+import { LOOP_REQUEST_TIMEOUT_MS, LOOP_RETRY_POLICY, LoopModelCatalog } from "../src/model-catalog.js";
 import type { DshAgentHandle, RuntimeBridge } from "../src/runtime-bridge.js";
 
 test("Loop model metadata uses public provider registration; requests retain exact session credentials", async () => {
@@ -34,6 +34,8 @@ test("Loop model metadata uses public provider registration; requests retain exa
     assert.equal(profile.streamIdleTimeoutMs,900000,"Loop gateway needs more than pi-ai's five-minute stream idle default");
     assert.equal(profile.timeoutMs,LOOP_REQUEST_TIMEOUT_MS,"SDK header wait must stay above the stream idle watchdog");
     assert.equal(profile.timeoutMs,960000);
+    assert.deepEqual(profile.retryPolicy,LOOP_RETRY_POLICY,"Loop's slow upstream timeouts must not chain the default five retries");
+    assert.deepEqual(profile.retryPolicy,{mode:"normal",maxRetries:1});
     assert.equal(profile.reasoning,"high","Loop DeepSeek routes default to High reasoning effort");
     assert.doesNotMatch(JSON.stringify(profile),/private-control|one-token|two-token/);
     const agent={session:{id:"session-one"},model:{current:()=>({provider:route,model:"deepseek-v4-pro"})}} as DshAgentHandle;
