@@ -31,9 +31,9 @@ test("Loop model metadata uses public provider registration; requests retain exa
     assert.equal(profile.models[0].name,"My model (deepseek-v4-pro)");
     assert.equal(profile.models[0].contextWindow,64000);
     assert.deepEqual(profile.models[0].input,["text","image"],"Loop omits inputModalities, so image input must be declared for the model picker and pi-ai");
-    assert.equal(profile.streamIdleTimeoutMs,900000,"Loop gateway needs more than pi-ai's five-minute stream idle default");
-    assert.equal(profile.timeoutMs,LOOP_REQUEST_TIMEOUT_MS,"SDK header wait must stay above the stream idle watchdog");
-    assert.equal(profile.timeoutMs,960000);
+    assert.equal(profile.streamIdleTimeoutMs,180000,"Loop model profiles cap a stalled stream at three minutes");
+    assert.equal(profile.timeoutMs,LOOP_REQUEST_TIMEOUT_MS);
+    assert.equal(profile.timeoutMs,180000);
     assert.deepEqual(profile.retryPolicy,LOOP_RETRY_POLICY,"Loop's slow upstream timeouts must not chain the default five retries");
     assert.deepEqual(profile.retryPolicy,{mode:"normal",maxRetries:1});
     assert.equal(profile.reasoning,"high","Loop DeepSeek routes default to High reasoning effort");

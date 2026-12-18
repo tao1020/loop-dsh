@@ -62,8 +62,8 @@ test("session services bind model credentials only to the owning session and des
     const selected = f.agent.model!.current!() as Record<string, unknown>;
     const provider = String(selected.provider);
     assert.match(provider, /^loop-/);
-    assert.equal((f.providers.get(provider) as { streamIdleTimeoutMs?: number }).streamIdleTimeoutMs, 900_000);
-    assert.equal((f.providers.get(provider) as { timeoutMs?: number }).timeoutMs, 960_000);
+    assert.equal((f.providers.get(provider) as { streamIdleTimeoutMs?: number }).streamIdleTimeoutMs, 180_000);
+    assert.equal((f.providers.get(provider) as { timeoutMs?: number }).timeoutMs, 180_000);
     assert.deepEqual((f.providers.get(provider) as { retryPolicy?: unknown }).retryPolicy, { mode: "normal", maxRetries: 1 });
     assert.equal(selected.model, "loop/deepseek-v4-pro");
     assert.equal(selected.reasoningEffort, "high");
