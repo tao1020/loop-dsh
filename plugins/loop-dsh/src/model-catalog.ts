@@ -23,11 +23,11 @@ export function isLoopModelProvider(provider: string | undefined): boolean {
   return typeof provider === "string" && provider.startsWith(LOOP_MODEL_PROVIDER_PREFIX);
 }
 
-/** Loop's hosted gateway can stall for minutes; cap a silent stream at three minutes so a slow upstream fails fast. */
-export const LOOP_STREAM_IDLE_TIMEOUT_MS = 180_000;
+/** Loop's hosted gateway can wait minutes for a first token; keep DSH's pi-ai default five-minute idle watchdog. */
+export const LOOP_STREAM_IDLE_TIMEOUT_MS = 300_000;
 
-/** The SDK header-wait timeout matches the idle watchdog so a stalled attempt aborts within three minutes. */
-export const LOOP_REQUEST_TIMEOUT_MS = LOOP_STREAM_IDLE_TIMEOUT_MS;
+/** Keep the OpenAI SDK's header-wait timeout (10 minutes) above the idle watchdog so the watchdog owns a stalled call. */
+export const LOOP_REQUEST_TIMEOUT_MS = 600_000;
 
 /**
  * Loop's hosted gateway can hold a failed upstream attempt for minutes before
