@@ -35,7 +35,10 @@ test("Loop model metadata uses public provider registration; requests retain exa
     assert.equal(profile.timeoutMs,LOOP_REQUEST_TIMEOUT_MS);
     assert.equal(profile.timeoutMs,600000);
     assert.deepEqual(profile.retryPolicy,LOOP_RETRY_POLICY,"Loop's slow upstream timeouts must not chain the default five retries");
-    assert.deepEqual(profile.retryPolicy,{mode:"normal",maxRetries:1});
+    assert.deepEqual(profile.retryPolicy,{
+      mode:"normal",maxRetries:1,
+      retryableCodes:["EMPTY_RESPONSE","INVALID_TOOL_ARGUMENTS","RATE_LIMIT","SERVER","TRANSPORT"],
+    });
     assert.equal(profile.reasoning,"high","Loop DeepSeek routes default to High reasoning effort");
     assert.doesNotMatch(JSON.stringify(profile),/private-control|one-token|two-token/);
     const agent={session:{id:"session-one"},model:{current:()=>({provider:route,model:"deepseek-v4-pro"})}} as DshAgentHandle;

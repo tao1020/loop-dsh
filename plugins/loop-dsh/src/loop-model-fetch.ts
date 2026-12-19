@@ -96,20 +96,104 @@ function transportError(error: unknown, signal: AbortSignal | null | undefined):
   return new TypeError("fetch failed", { cause: error });
 }
 
-function loopModelRequest(input: FetchInput, init: FetchInit): Promise<Response> {
+export interface LoopModelTiming {
+  requestBytes: number;
+  toolCount: number | null;
+  status: number | null;
+  headersMs: number | null;
+  firstChunkMs: number | null;
+  maxGapMs: number;
+  totalMs: number;
+  outcome: "completed" | "failed" | "cancelled";
+  stage: "headers" | "first_chunk" | "stream" | "end";
+}
+
+function countTools(body: string | Uint8Array | undefined, bytes: number): number | null {
+  if (!body) return 0;
+  // Never parse beyond the daemon's model request limit or retain the parsed payload.
+  if (bytes > 8 * 1024 * 1024) return null;
+  try {
+    const tools = JSON.parse(typeof body === "string" ? body : new TextDecoder().decode(body))?.tools;
+    return Array.isArray(tools) ? tools.length : 0;
+  } catch {
+    return null;
+  }
+}
+
+type TimingSink = (sample: LoopModelTiming) => void;
+
+function requestTiming(body: string | Uint8Array | undefined, report: TimingSink) {
+  const requestBytes = body === undefined ? 0 : Buffer.byteLength(body);
+  const toolCount = countTools(body, requestBytes);
+  const start = performance.now();
+  const elapsed = () => Math.round(performance.now() - start);
+  let status: number | null = null;
+  let headersMs: number | null = null;
+  let firstChunkMs: number | null = null;
+  let lastChunkMs: number | null = null;
+  let maxGapMs = 0;
+  let finished = false;
+  return {
+    requestBytes,
+    headers(code: number) {
+      status = code;
+      headersMs = elapsed();
+    },
+    chunk() {
+      const now = elapsed();
+      firstChunkMs ??= now;
+      if (lastChunkMs !== null) maxGapMs = Math.max(maxGapMs, now - lastChunkMs);
+      lastChunkMs = now;
+    },
+    finish(outcome: LoopModelTiming["outcome"]) {
+      if (finished) return;
+      finished = true;
+      const totalMs = elapsed();
+      // Include a final stall that ended without another chunk (e.g. idle timeout).
+      if (lastChunkMs !== null) maxGapMs = Math.max(maxGapMs, totalMs - lastChunkMs);
+      const stage = outcome === "completed" ? "end" : status === null ? "headers"
+        : firstChunkMs === null ? "first_chunk" : "stream";
+      try {
+        report({ requestBytes, toolCount, status, headersMs, firstChunkMs, maxGapMs, totalMs, outcome, stage });
+      } catch {
+        // Diagnostics must not interrupt transport or replace the caller's error.
+      }
+    },
+  };
+}
+
+function observedStream(incoming: http.IncomingMessage, timing: ReturnType<typeof requestTiming>) {
+  const reader = Readable.toWeb(incoming).getReader();
+  // Observe after toWeb owns flow control. Gaps can include downstream backpressure.
+  incoming.on("data", timing.chunk);
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const result = await reader.read();
+      if (result.done) controller.close();
+      else controller.enqueue(result.value);
+    },
+    cancel(reason) {
+      timing.finish("cancelled");
+      return reader.cancel(reason);
+    },
+  }, { highWaterMark: 0 });
+}
+
+function loopModelRequest(input: FetchInput, init: FetchInit, report: TimingSink): Promise<Response> {
   const url = toUrl(input);
   if (url === undefined) throw new TypeError("Invalid Loop model request URL");
   const method = (init?.method ?? "GET").toUpperCase();
   const headers = requestHeaders(init);
   const body = encodeBody(init?.body);
+  const timing = requestTiming(body, report);
   if (body !== undefined && headers["content-length"] === undefined && headers["transfer-encoding"] === undefined) {
-    headers["content-length"] = String(Buffer.byteLength(body));
+    headers["content-length"] = String(timing.requestBytes);
   }
   const signal = init?.signal ?? undefined;
-  if (signal?.aborted) throw abortReason(signal);
 
   const transport = url.protocol === "https:" ? https : http;
   return new Promise<Response>((resolve, reject) => {
+    if (signal?.aborted) throw abortReason(signal);
     let response: http.IncomingMessage | undefined;
     let settled = false;
     let abortListenerAttached = false;
@@ -127,6 +211,7 @@ function loopModelRequest(input: FetchInput, init: FetchInit): Promise<Response>
       reject(error);
     }
     function onAbort(): void {
+      timing.finish("cancelled");
       const error = abortReason(signal!);
       response?.destroy(error as Error);
       request.destroy(error as Error);
@@ -140,13 +225,18 @@ function loopModelRequest(input: FetchInput, init: FetchInit): Promise<Response>
       }
       settled = true;
       response = incoming;
-      incoming.once("end", removeAbort);
-      incoming.once("close", removeAbort);
-      incoming.once("error", removeAbort);
       const status = incoming.statusCode ?? 500;
+      timing.headers(status);
+      const finish = (outcome: LoopModelTiming["outcome"]) => {
+        removeAbort();
+        timing.finish(outcome);
+      };
+      incoming.once("end", () => finish("completed"));
+      incoming.once("close", () => finish("failed"));
+      incoming.once("error", () => finish("failed"));
       const bodyless = method === "HEAD" || status === 204 || status === 205 || status === 304;
       if (bodyless) incoming.resume();
-      const stream = bodyless ? null : Readable.toWeb(incoming) as ReadableStream<Uint8Array>;
+      const stream = bodyless ? null : observedStream(incoming, timing);
       resolve(new Response(stream as BodyInit | null, {
         status,
         statusText: incoming.statusMessage ?? "",
@@ -166,14 +256,20 @@ function loopModelRequest(input: FetchInput, init: FetchInit): Promise<Response>
     }
     if (body !== undefined) request.end(body);
     else request.end();
+  }).catch((error: unknown) => {
+    timing.finish(signal?.aborted ? "cancelled" : "failed");
+    throw error;
   });
 }
 
 /** Wrap `baseFetch` so Loop model routes use the daemon transport, everything else stays untouched. */
-export function createLoopModelFetch(baseFetch: FetchLike): FetchLike {
+export function createLoopModelFetch(
+  baseFetch: FetchLike,
+  report: TimingSink = (sample) => console.info("[loop-dsh] model timing", JSON.stringify(sample)),
+): FetchLike {
   return async (input, init) => {
     if (!isLoopModelRequest(input)) return baseFetch(input, init);
-    return loopModelRequest(input, init);
+    return loopModelRequest(input, init, report);
   };
 }
 

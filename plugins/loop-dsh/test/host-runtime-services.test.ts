@@ -64,7 +64,10 @@ test("session services bind model credentials only to the owning session and des
     assert.match(provider, /^loop-/);
     assert.equal((f.providers.get(provider) as { streamIdleTimeoutMs?: number }).streamIdleTimeoutMs, 300_000);
     assert.equal((f.providers.get(provider) as { timeoutMs?: number }).timeoutMs, 600_000);
-    assert.deepEqual((f.providers.get(provider) as { retryPolicy?: unknown }).retryPolicy, { mode: "normal", maxRetries: 1 });
+    assert.deepEqual((f.providers.get(provider) as { retryPolicy?: unknown }).retryPolicy, {
+      mode: "normal", maxRetries: 1,
+      retryableCodes: ["EMPTY_RESPONSE", "INVALID_TOOL_ARGUMENTS", "RATE_LIMIT", "SERVER", "TRANSPORT"],
+    });
     assert.equal(selected.model, "loop/deepseek-v4-pro");
     assert.equal(selected.reasoningEffort, "high");
     assert.equal(JSON.stringify([...f.providers.values()]).includes("session-model-secret"), false);

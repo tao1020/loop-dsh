@@ -30,13 +30,14 @@ export const LOOP_STREAM_IDLE_TIMEOUT_MS = 300_000;
 export const LOOP_REQUEST_TIMEOUT_MS = 600_000;
 
 /**
- * Loop's hosted gateway can hold a failed upstream attempt for minutes before
- * returning a 504 `upstream.timeout`, so DSH's default five retries can stall
- * one agent step for 20-40 minutes. Keep one retry on Loop routes: a degraded
- * gateway then ends the step with a visible error within a bounded window and
- * the user can switch models or resend instead of waiting out five cycles.
+ * Keep DSH's normal retry codes except TIMEOUT: a stalled call has already
+ * consumed its time budget. Explicit HTTP 504 errors still count as SERVER.
  */
-export const LOOP_RETRY_POLICY = Object.freeze({ mode: "normal" as const, maxRetries: 1 });
+export const LOOP_RETRY_POLICY = Object.freeze({
+  mode: "normal" as const,
+  maxRetries: 1,
+  retryableCodes: ["EMPTY_RESPONSE", "INVALID_TOOL_ARGUMENTS", "RATE_LIMIT", "SERVER", "TRANSPORT"],
+});
 
 /** UI metadata only. The native admission supplies a model ID to Loop; Loop
  * owns authorization, credentials and execution through its existing Process.

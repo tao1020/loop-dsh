@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import http, { createServer } from "node:http";
+import { PassThrough } from "node:stream";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import { createLoopModelFetch, installLoopModelFetch, isLoopModelRequest } from "../src/loop-model-fetch.js";
+import type { LoopModelTiming } from "../src/loop-model-fetch.js";
 
 function modelUrl(server: ReturnType<typeof createServer>, path = "/api/local/v1/runtimes/deepseek-harness/models/v1/chat/completions"): string {
   const address = server.address() as AddressInfo;
@@ -125,6 +127,61 @@ test("Loop model fetch honors AbortSignal while waiting for headers and during t
     server.closeAllConnections?.();
     server.close();
   }
+});
+
+test("model timing observes bounded streams without exposing payloads or identifiers", async (t) => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const incoming = Object.assign(new PassThrough({ highWaterMark: 4 }), {
+    statusCode: 503, headers: { "x-id": "private-header" },
+  });
+  t.mock.method(http, "request", (_url: URL, _options: unknown, respond: (res: typeof incoming) => void) => {
+    now = 10;
+    respond(incoming);
+    return new PassThrough();
+  });
+  const samples: LoopModelTiming[] = [];
+  const fetchLoop = createLoopModelFetch(fetch, (sample) => samples.push(sample));
+  const body = JSON.stringify({ tools: [{ name: "private-tool" }], input: "秘密" });
+  const response = await fetchLoop("http://localhost/api/local/v1/runtimes/private/models/v1", {
+    body, method: "POST", headers: { authorization: "private-auth" },
+  });
+  now = 30;
+  incoming.write("private-response");
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(incoming.isPaused(), true);
+  assert.equal(samples.length, 0);
+  now = 80;
+  incoming.end("!");
+  assert.equal(await response.text(), "private-response!");
+  assert.deepEqual(samples, [{ requestBytes: Buffer.byteLength(body), toolCount: 1, status: 503,
+    headersMs: 10, firstChunkMs: 30, maxGapMs: 50, totalMs: 80, outcome: "completed", stage: "end" }]);
+});
+
+test("model timing distinguishes abort, reader cancellation and transport failure exactly once", async (t) => {
+  const samples: LoopModelTiming[] = [];
+  const fetchLoop = createLoopModelFetch(fetch, (sample) => samples.push(sample));
+  const url = "http://localhost/api/local/v1/runtimes/private/models/v1";
+  const error = new Error("private-reason");
+  await assert.rejects(fetchLoop(url, { signal: AbortSignal.abort(error) }), (e) => e === error);
+  let incoming: PassThrough;
+  t.mock.method(http, "request", (_url: URL, _options: unknown, respond: (res: PassThrough) => void) => {
+    incoming = Object.assign(new PassThrough(), { statusCode: 200, headers: {} });
+    respond(incoming);
+    return new PassThrough();
+  });
+  const cancelled = await fetchLoop(url);
+  await cancelled.body!.cancel(error);
+  assert.equal(incoming!.destroyed, true);
+  const reader = (await fetchLoop(url)).body!.getReader();
+  incoming!.write("private");
+  await reader.read();
+  incoming!.destroy(error);
+  await assert.rejects(reader.read(), (e) => e === error);
+  assert.deepEqual(samples.map(({ outcome, stage }) => [outcome, stage]), [
+    ["cancelled", "headers"], ["cancelled", "first_chunk"], ["failed", "stream"],
+  ]);
+  assert.doesNotMatch(JSON.stringify(samples), /private/);
 });
 
 test("installLoopModelFetch reference-counts the global fetch wrapper", () => {

@@ -4,6 +4,8 @@ import { LoopDshService, type LoopDshServiceOptions } from "./service.js";
 import type { CordisLikeContext } from "./runtime-bridge.js";
 import { CONNECTION_UI_CHANNEL, ConnectionUiController, type UiRpcResult } from "./connection-ui.js";
 import { installLoopModelFetch } from "./loop-model-fetch.js";
+import { installModelTimeoutHint } from "./model-timeout-hint.js";
+import { registerModelProbe } from "./model-probe-command.js";
 
 export * from "./config.js";
 export * from "./daemon-manager.js";
@@ -27,6 +29,7 @@ export interface CordisPluginConfig {
 }
 
 export interface DshPluginContext extends CordisLikeContext {
+  emit?(event: "api-session/error", sessionId: string, message: string): void;
   profileContext?: {
     name?: string;
     home?: string;
@@ -56,11 +59,15 @@ export function apply(ctx: DshPluginContext, config: CordisPluginConfig = {}): v
 
   const service = new LoopDshService(options);
   ctx.provide?.("loopDsh", service);
+  installModelTimeoutHint(ctx);
 
   const releaseLoopModelFetch = installLoopModelFetch();
   if (ctx.effect) ctx.effect(() => releaseLoopModelFetch, "loop-dsh: Loop model transport");
 
   void service.start();
+  ctx.inject?.(["commands", "llm", "tools"], (scope) => {
+    scope.effect?.(() => registerModelProbe(scope), "loop-dsh: model probe");
+  });
 
   ctx.inject?.(["workspaceRegistry"], () => {
     void service.restoreWorkspaceMemberships().catch(error => console.warn(`[loop-dsh] Workspace placement: ${error}`));
