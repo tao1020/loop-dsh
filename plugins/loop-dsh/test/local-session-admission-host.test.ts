@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { ConfigStore } from "../src/config.js";
 import { LocalSessionAdmission } from "../src/local-session-admission.js";
 
-test("installed DSH maintenance precedes tool capture and restores tools after idle release", {
+test("installed DSH maintenance precedes tool capture and keeps tools across idle", {
   skip: !process.env.DSH_TOOLS_MODULE && "Set DSH_TOOLS_MODULE for the installed host lifecycle contract",
 }, async () => {
   const packages = resolve(dirname(process.env.DSH_TOOLS_MODULE!), "../..");
@@ -76,13 +76,14 @@ test("installed DSH maintenance precedes tool capture and restores tools after i
     assert.equal(agent.status, "idle", "input must be held in native maintenance before its first turn");
     await agent.whenIdle();
     assert.deepEqual(requests, [["loop_probe"]]);
-    send(); // Deliberately race the previous asynchronous Process release.
-    send(); // A second input must share the same preparation, not bypass it.
+    send(); // Both follow-ups reuse the admitted Process across the idle boundary.
+    send();
     await agent.whenIdle();
     assert.deepEqual(requests, [["loop_probe"], ["loop_probe"], ["loop_probe"]]);
-    assert.equal(attached, 2);
+    assert.equal(attached, 1);
+    assert.equal(released, 0);
     await admission.dispose();
-    assert.equal(released, 2);
+    assert.equal(released, 1);
     assert.equal(contexts.size, 0);
     assert.ok(agent.session.snapshotEvents().filter((event: any) => event.type === "turn/end").every((event: any) => event.data.reason.kind === "completed"));
   } finally {
