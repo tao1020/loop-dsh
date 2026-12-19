@@ -15,7 +15,7 @@ const binding = (generation: number): HostSessionBinding => ({ agentId: "agent",
   association: { kind: "task", taskId: "task-a", target: "task:task-a", scopeId: "scope-a", title: "Example task" } });
 function config(root: string) {
   const store = new ConfigStore(root);
-  store.update(current => ({ ...current, enabled: true, connectionGeneration: "connection-a", binding: { serverUrl: "https://loop.example", workspaceId: "workspace", machineId: "machine", machineName: "Machine", agentId: "agent", agentName: "Agent", isSuperAgent: true } }));
+  store.update(current => ({ ...current, enabled: true, connectionGeneration: "connection-a", sessionSyncModes: { local: "synced" }, binding: { serverUrl: "https://loop.example", workspaceId: "workspace", machineId: "machine", machineName: "Machine", agentId: "agent", agentName: "Agent", isSuperAgent: true } }));
   return store;
 }
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));

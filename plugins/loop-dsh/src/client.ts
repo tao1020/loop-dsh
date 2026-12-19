@@ -37,7 +37,7 @@ export const en = {
   upgrade: "Upgrade Loop Daemon", upgradePending: "Waiting for daemon update",
   upgradeHelp: "If another DSH host uses this profile, finish its work and close it. Loop will reconnect after the update.",
   cancelled: "Sign-in cancelled", error: "Connection failed", workspace: "Workspace", agent: "Agent", machine: "Machine", superAgent: "Super Agent", untitledSession: "New session",
-  sync: "New sessions sync to Loop. Sessions set to local only: {count}.",
+  sync: "New sessions stay local unless you opt them in. Sessions set to local only: {count}.",
   inactive: "Synchronization is paused while disconnected.",
   deliveryTitle: "Local message delivery (whole Daemon)", deliveryClear: "No queued or failed local messages.",
   deliveryPending: "{pending} messages are waiting to sync. They have not been confirmed in Loop.",
@@ -51,8 +51,12 @@ export const en = {
   sessions: "Local sessions", refreshSessions: "Refresh sessions", selectSession: "Choose an open DSH session",
   noSessions: "Open a local DSH session to manage its sharing.", sessionPrivacy: "Session privacy", syncedMode: "Sync to Loop", localOnlyMode: "Local only",
   sharedTarget: "Also shared with", stopSharing: "Stop sharing with this target",
-  syncHelp: "Workspace sessions sync to the matching Loop channel; default sessions stay outside channels. You can keep individual sessions local.",
+  syncHelp: "Sessions stay local by default. Turn on Sync to Loop per session to share its messages.",
   managePrivacy: "Choose which sessions sync", privacyHelp: "Local only stops automatic chat sync. Explicit requests to Loop can still send the content needed for that action.",
+  syncSwitchLabel: "Loop sync", syncSwitchTitle: "Sync this session to Loop",
+  syncSwitchOn: "On", syncSwitchOff: "Off",
+  syncSwitchOffHelp: "Off: this session stays local; messages are not synced to Loop.",
+  syncSwitchOnHelp: "On: local messages in this session are synced to Loop. Turn off to stop syncing.",
   connectionOptions: "Manage connection", changeServer: "Change server", changeServerHelp: "Changing servers requires signing in again. Your existing conversations are kept.",
   disconnectHelp: "Disconnect Loop from this DSH. Local conversations are kept; automatic synchronization pauses.",
   confirmDisconnect: "Disconnect Loop?", keepConnection: "Keep connected", back: "Back", returnChat: "Back to chat", reload: "Reload", pageUnsupported: "This Loop server did not grant embedded page sign-in. Once the server is updated, authorize this app again.", pageAuthorization: "Sign in through your browser to view this page in DSH.", pageLoading: "Loading Loop…", pageSlow: "Loading is taking longer than expected. Reload to try again.",
@@ -78,7 +82,7 @@ export const zh: Record<keyof typeof en, string> = {
   upgrade: "更新连接组件", upgradePending: "等待更新连接组件",
   upgradeHelp: "如果其他 DSH 实例正在使用同一份配置，请等任务完成后关闭那些实例。更新完成后，Loop 会自动重连。",
   cancelled: "已取消登录", error: "连接失败", workspace: "工作区", agent: "Agent", machine: "设备", superAgent: "超级智能体", untitledSession: "新会话",
-  sync: "新会话默认同步到 Loop。已设置为仅本地的会话：{count}。",
+  sync: "新会话默认仅本地；只有手动开启的会话才同步。已设置为仅本地的会话：{count}。",
   inactive: "断开连接期间暂停同步。",
   deliveryTitle: "本地消息投递（整个 Daemon）", deliveryClear: "当前没有排队或失败的本地消息。",
   deliveryPending: "有 {pending} 条消息等待同步，尚未确认写入 Loop。",
@@ -92,8 +96,12 @@ export const zh: Record<keyof typeof en, string> = {
   sessions: "本地会话", refreshSessions: "刷新会话", selectSession: "选择已打开的 DSH 会话",
   noSessions: "打开一个本地 DSH 会话后，可在这里管理共享。", sessionPrivacy: "会话隐私", syncedMode: "同步到 Loop", localOnlyMode: "仅本地",
   sharedTarget: "同时共享到", stopSharing: "停止向此目标共享",
-  syncHelp: "工作区里的会话自动同步到对应的 Loop 频道；默认会话不归属频道。你也可以让个别会话仅保留在本地。",
+  syncHelp: "会话默认仅保留在本地；需要对某个会话开启“同步到 Loop”才会共享消息。",
   managePrivacy: "管理会话同步", privacyHelp: "“仅本地”关闭聊天的自动同步；主动让 Agent 操作 Loop 时，仍会发送该操作所需的内容。",
+  syncSwitchLabel: "Loop 同步", syncSwitchTitle: "把当前会话同步到 Loop",
+  syncSwitchOn: "开启", syncSwitchOff: "关闭",
+  syncSwitchOffHelp: "关闭：当前会话仅保留在本地，不同步到 Loop。",
+  syncSwitchOnHelp: "开启：当前会话之后的本地消息会同步到 Loop。关闭即可停止同步。",
   connectionOptions: "连接管理", changeServer: "更换服务", changeServerHelp: "更换服务后需要重新登录。已有会话会保留。",
   disconnectHelp: "断开此 DSH 与 Loop 的连接，暂停自动同步。本地会话不会删除。",
   confirmDisconnect: "断开 Loop 连接？", keepConnection: "保持连接", back: "返回", returnChat: "返回聊天", reload: "重新加载", pageUnsupported: "当前 Loop 服务端没有提供面板登录授权。服务端更新后，可点下方按钮重新授权。", pageAuthorization: "请在系统浏览器中授权，完成后即可在这里查看此页面。", pageLoading: "正在加载 Loop…", pageSlow: "加载时间较长，可以重新加载。",
@@ -135,6 +143,22 @@ export function LoopReferenceChip({ node, interactive, openReference }: { node: 
 }
 
 const fieldStyle: CSSProperties = { display: "block", width: "100%", boxSizing: "border-box", padding: 8, margin: "6px 0 12px", font: "inherit", color: "inherit", background: "transparent", border: "1px solid #8886", borderRadius: 6 };
+
+const SESSION_SYNC_EVENT = "loop-dsh/session-sync-mode";
+const loopSyncSwitchStyles = `
+.loop-sync-toggle{display:inline-flex;align-items:center;justify-content:center;width:1.75rem;height:1.75rem;padding:0;box-sizing:border-box;font:inherit;line-height:1;color:var(--dsw-alias-label-secondary,#6b7280);background:transparent;border:1px solid var(--dsw-alias-border-l2,#c7c7cc);border-radius:.45rem;cursor:pointer;transition:color .15s,border-color .15s,background-color .15s}
+.loop-sync-toggle:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,#8881)}
+.loop-sync-toggle svg{display:block;width:1.05rem;height:1.05rem}
+.loop-sync-toggle[aria-pressed=true]{color:var(--dsw-alias-state-business-primary,#4c8bf5);border-color:var(--dsw-alias-state-business-primary,#4c8bf5);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#4c8bf5) 10%,transparent)}
+.loop-sync-toggle:disabled{opacity:.55;cursor:default}
+.loop-sync-toggle:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4c8bf5);outline-offset:2px}
+.loop-sync-error{color:#d9534f;font-weight:600}
+`;
+const LOOP_SYNC_ICON_PATHS = [
+  "M7 4.8C5.5 5.8 4.4 8.6 4 11.8C3.7 15 5.6 17.6 8.8 18.8C12.2 20 16.5 19.4 18.8 16.8C21 14.2 21 10.4 18.6 8C16.4 5.8 12.8 5.4 9.4 5.2C8.5 5.1 7.6 4.9 7 4.8Z",
+  "M7.4 8.4C9 8 11.4 8.2 13.4 8.8C15.2 9.3 16.8 10 17.8 11.2C18.8 13 17.6 15.4 16 16.6C14 18 10.6 18 8.6 17C6.6 15.8 5.4 13.6 5.4 11.6C5.4 10.2 6.2 9 7.4 8.4Z",
+  "M7.2 4.8C7.4 6.2 8.4 7.6 9.8 8.4C11 9 12.6 9.4 14 9.0",
+];
 
 const loopUiStyles = `
 .loop-settings{max-width:680px;padding:24px;box-sizing:border-box;font-size:14px;line-height:1.6;color:var(--dsw-alias-label-primary,inherit)}
@@ -195,7 +219,10 @@ function LocalSessionsPanel({ t, call }: PanelProps) {
           onChange: (event: { target: { value: string } }) => {
             const syncMode = event.target.value;
             setBusy(true); setError("");
-            void call("session-sync-mode", { dshSessionId: selected.dshSessionId, syncMode }).then(() => refresh())
+            void call("session-sync-mode", { dshSessionId: selected.dshSessionId, syncMode }).then(() => {
+              window.dispatchEvent(new Event(SESSION_SYNC_EVENT));
+              return refresh();
+            })
               .catch(failure => setError(failure instanceof Error ? failure.message : String(failure))).finally(() => setBusy(false));
           } }, h("option", { value: "synced" }, t("syncedMode")), h("option", { value: "local_only" }, t("localOnlyMode"))),
         h("p", { className: "loop-muted" }, t("privacyHelp")),
@@ -207,6 +234,81 @@ function LocalSessionsPanel({ t, call }: PanelProps) {
               .then(() => refresh()).catch(failure => setError(String(failure))).finally(() => setBusy(false));
           } }, t("stopSharing"))) : null) : null),
     error ? h("p", { role: "alert", className: "loop-error" }, error) : null);
+}
+
+interface ComposerSyncSwitchProps {
+  sessionId?: string;
+  useSession: <T>(selector: (session: { subagent?: unknown }) => T) => T;
+  call: Call;
+  t: PanelProps["t"];
+}
+
+function ComposerSyncSwitch({ sessionId, useSession, call, t }: ComposerSyncSwitchProps): ReactNode {
+  const isSubagent = Boolean(useSession(session => session.subagent));
+  const target = sessionId && !isSubagent ? sessionId : "";
+  const [mode, setMode] = useState<"synced" | "local_only" | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const sequence = useRef(0);
+  const active = useRef("");
+  useEffect(() => {
+    active.current = target;
+    setMode(undefined); setBusy(false); setError("");
+    const load = () => {
+      if (!target) return;
+      const token = ++sequence.current;
+      void call<{ syncMode: "synced" | "local_only" }>("session-sync-state", { dshSessionId: target }).then(state => {
+        if (active.current === target && sequence.current === token) {
+          setMode(state.syncMode);
+          setError("");
+        }
+      }).catch(failure => {
+        if (active.current === target && sequence.current === token) setError(failure instanceof Error ? failure.message : String(failure));
+      });
+    };
+    load();
+    window.addEventListener(SESSION_SYNC_EVENT, load);
+    return () => {
+      active.current = "";
+      sequence.current++;
+      window.removeEventListener(SESSION_SYNC_EVENT, load);
+    };
+  }, [target, call]);
+  if (!target) return null;
+  const checked = mode === "synced";
+  const title = error ? `${t("syncSwitchTitle")}: ${error}` : checked ? t("syncSwitchOnHelp") : t("syncSwitchOffHelp");
+  const toggle = async () => {
+    if (!mode || busy || active.current !== target) return;
+    const next = checked ? "local_only" : "synced";
+    setBusy(true); setError("");
+    try {
+      await call("session-sync-mode", { dshSessionId: target, syncMode: next });
+      if (active.current === target) {
+        setMode(next);
+        window.dispatchEvent(new Event(SESSION_SYNC_EVENT));
+      }
+    } catch (failure) {
+      if (active.current === target) setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      if (active.current === target) setBusy(false);
+    }
+  };
+  return h("span", { className: "loop-sync-switch", title, "data-disabled": String(!mode || busy) },
+    h("style", null, loopSyncSwitchStyles),
+    h("button", {
+      type: "button",
+      className: "loop-sync-toggle",
+      "aria-label": `${t("syncSwitchLabel")} · ${checked ? t("syncSwitchOn") : t("syncSwitchOff")}`,
+      "aria-pressed": checked,
+      disabled: !mode || busy,
+      title: `${title}`,
+      onClick: () => void toggle(),
+    },
+    h("svg", {
+      viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.5,
+      strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true,
+    }, ...LOOP_SYNC_ICON_PATHS.map(d => h("path", { key: d, d })))),
+    error ? h("span", { className: "loop-sync-error", role: "alert", title: error }, "!") : null);
 }
 
 export function connectionPresentation(view?: ConnectionView): { label: LocaleKey; connected: boolean } {
@@ -876,6 +978,10 @@ export function apply(ctx: ClientContext): void {
     name: "settings.section", id: "loop-dsh", order: 35, label: () => t("title"),
     locale: namespace, inject: () => ({ call }),
   }, LoopPanel));
+  ctx.slots.inject("conversation.input.left", () => ctx.slots.register({
+    name: "conversation.input.left", id: "@pingkai/loop-dsh/sync", order: -5,
+    label: () => t("syncSwitchLabel"), locale: namespace, inject: () => ({ call }),
+  }, ComposerSyncSwitch));
   for (const page of loopPages) {
     ctx.slots.inject("main", () => ctx.slots.register({
       name: "main", key: loopPanelId(page), locale: namespace,

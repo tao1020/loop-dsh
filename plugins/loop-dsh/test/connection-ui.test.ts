@@ -245,3 +245,26 @@ test("a pending token login is cancellable from another tab and on disconnect or
     assert.equal(disconnected, action !== "cancel-login");
   }
 });
+
+test("session sync state is readable for the composer switch and defaults to local only", async () => {
+  const modes = new Map<string, "synced" | "local_only">();
+  const controller = new ConnectionUiController({
+    getSessionSyncMode(id: string) { return modes.get(id) ?? "local_only"; },
+    async setSessionSyncMode(id: string, mode: "synced" | "local_only") { modes.set(id, mode); return null; },
+  } as unknown as ConstructorParameters<typeof ConnectionUiController>[0]);
+  const owner = { principal: { kind: "owner" } };
+  try {
+    const initial = await controller.handle("session-sync-state", { dshSessionId: "session-a" }, owner);
+    assert.equal(initial.ok, true);
+    assert.deepEqual(initial.value, { syncMode: "local_only" });
+    const enabled = await controller.handle("session-sync-mode", { dshSessionId: "session-a", syncMode: "synced" }, owner);
+    assert.equal(enabled.ok, true);
+    const updated = await controller.handle("session-sync-state", { dshSessionId: "session-a" }, owner);
+    assert.equal(updated.ok, true);
+    assert.deepEqual(updated.value, { syncMode: "synced" });
+    assert.equal((await controller.handle("session-sync-state", { dshSessionId: "" }, owner)).ok, false);
+    assert.equal((await controller.handle("session-sync-state", { dshSessionId: "session-a" }, { principal: { kind: "agent" } })).ok, false);
+  } finally {
+    await controller.dispose();
+  }
+});

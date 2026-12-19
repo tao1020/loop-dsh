@@ -28,9 +28,9 @@ function fixture() {
   const bridge = { isConnected: true, currentDaemonInstanceId: "daemon", hasRuntimeSession: (id: string) => opening.has(id) || contexts.has(id), getSessionContext: (id: string) => contexts.get(id) };
   const ready = (id: string) => contexts.set(id, { hostSessionOnly: true, agentId: "agent", loopScopeKey: `agent:host:${id}`, loopEnv: {}, baseInstructions: "", developerInstructions: "" });
   const receipt = { schemaVersion: 1, desktopApiVersion: 2, instanceId: "daemon", pid: process.pid, baseUrl: "http://127.0.0.1:32123", controlToken: "control" };
-  return { root, configStore, ctx, agent, agents, bridge, contexts, opening, ready, receipt,
+  return { root, configStore, ctx, agent, agents, bridge, contexts, opening, ready, receipt, listeners,
     resolveBindings: async () => [],
-    emit: async (event: string, payload: unknown) => { await listeners.get(event)?.(payload); },
+    emit: async (event: string, payload: unknown, ...rest: unknown[]) => { await listeners.get(event)?.(payload, ...rest); },
     clean: () => rmSync(root, { recursive: true, force: true }),
   };
 }
@@ -68,20 +68,13 @@ test("loaded idle history does not reserve native authorization on creation or r
   } finally { await admission.dispose(); f.clean(); }
 });
 
-test("input waits for release and fresh admission before model tool capture", async () => {
+test("admitted input stays attached across idle and is reused by the next turn", async () => {
   const f = fixture();
   idleHost(f.agent);
-  let finishRelease!: () => void;
   const calls: string[] = [];
-  let held = false;
   const admission = new LocalSessionAdmission({ ...f, resolveReceipt: async () => f.receipt, fetchImpl: async (url, options) => {
     const id = JSON.parse(String(options?.body)).dshSessionId;
-    if (String(url).endsWith("/release")) {
-      calls.push("release");
-      if (held) await new Promise<void>(resolve => { finishRelease = resolve; });
-      f.contexts.delete(id);
-      return Response.json({ attached: false });
-    }
+    if (String(url).endsWith("/release")) { calls.push("release"); f.contexts.delete(id); return Response.json({ attached: false }); }
     calls.push("attach"); f.ready(id);
     return Response.json({ attached: true, dshSessionId: id });
   } });
@@ -89,23 +82,16 @@ test("input waits for release and fresh admission before model tool capture", as
     await f.emit("agent/inbox/inserted", { agent: f.agent });
     await f.agent.whenIdle();
     assert.equal(f.contexts.get("local")?.hostSessionOnly, true);
-    held = true;
     await f.emit("agent/status", { agent: f.agent, status: "idle" });
     await tick();
     await f.emit("agent/inbox/inserted", { agent: f.agent });
-    let mayCapture = false;
-    const pending = f.agent.whenIdle().then(() => { mayCapture = true; });
-    await tick();
-    assert.equal(mayCapture, false);
-    assert.deepEqual(calls, ["attach", "release"]);
-    held = false; finishRelease();
-    await pending;
+    await f.agent.whenIdle();
     assert.equal(f.contexts.get("local")?.hostSessionOnly, true);
-    assert.deepEqual(calls, ["attach", "release", "attach"]);
+    assert.deepEqual(calls, ["attach"], "idle release must not drop the admitted Loop context");
   } finally { await admission.dispose(); f.clean(); }
 });
 
-test("active descendants retain root authority and can readmit their original root", async () => {
+test("active descendants retain root authority and reuse the persistent root attachment", async () => {
   const f = fixture();
   idleHost(f.agent);
   const child: DshAgentHandle = { ...f.agent, status: "running", session: { id: "child", header: { cwd: f.root, origin: "subagent", parentSession: "local" } } };
@@ -125,10 +111,34 @@ test("active descendants retain root authority and can readmit their original ro
     idleHost(child);
     await f.emit("agent/status", { agent: child, status: "idle" });
     await tick();
-    assert.deepEqual(released, ["local"]);
+    assert.deepEqual(released, [], "idle descendants keep the admitted root context alive");
     await f.emit("agent/inbox/inserted", { agent: child });
     await child.whenIdle();
-    assert.deepEqual(attached, ["local", "local"], "a child never mints a distinct root authority");
+    assert.deepEqual(attached, ["local"], "a child reuses the root authority without minting another");
+  } finally { await admission.dispose(); f.clean(); }
+});
+
+test("stale bindings from a previous Loop Agent never block the current Agent's local admission", async () => {
+  const f = fixture();
+  idleHost(f.agent);
+  let attached = 0;
+  const admission = new LocalSessionAdmission({ ...f,
+    resolveReceipt: async () => f.receipt,
+    resolveBindings: async () => [{
+      agentId: "old-agent", dshSessionId: "local", loopScopeKey: "sk1:b2xkLWFnZW50::bG9jYWw:aG9zdA",
+      syncMode: "synced", updatedAt: "now",
+    }],
+    fetchImpl: async (url, options) => {
+      const id = JSON.parse(String(options?.body)).dshSessionId;
+      if (String(url).endsWith("/release")) return Response.json({ attached: false });
+      attached++; f.ready(id); return Response.json({ attached: true, dshSessionId: id });
+    },
+  });
+  try {
+    await f.emit("agent/inbox/inserted", { agent: f.agent });
+    await f.agent.whenIdle();
+    assert.equal(attached, 1);
+    assert.equal(f.contexts.get("local")?.hostSessionOnly, true);
   } finally { await admission.dispose(); f.clean(); }
 });
 
@@ -298,7 +308,7 @@ test("disposal cancels pending admission and releases only its original destinat
 
 test("a successful HTTP status without installed host services is never reported ready", async () => {
   const f = fixture();
-  const admission = new LocalSessionAdmission({ ...f, resolveReceipt: async () => f.receipt, fetchImpl: async url => Response.json({ attached: String(url).endsWith("/attach"), dshSessionId: "local" }) });
+  const admission = new LocalSessionAdmission({ ...f, contextWaitMs: 20, resolveReceipt: async () => f.receipt, fetchImpl: async url => Response.json({ attached: String(url).endsWith("/attach"), dshSessionId: "local" }) });
   try {
     await admission.ensure(f.agent);
     assert.match(admission.lastError!, /Loop tools are unavailable/);
@@ -382,7 +392,7 @@ test("restart classifies persistent current local, native and foreign Agent sess
 test("persistent native and foreign sessions never upload a local UI turn using the selected SuperAgent", async () => {
   for (const kind of ["local", "native", "foreign"] as const) {
     const f = fixture();
-    f.configStore.update(config => ({ ...config, binding: { ...config.binding!, ownerMemberId: "owner" } }));
+    f.configStore.update(config => ({ ...config, sessionSyncModes: { local: "synced" }, binding: { ...config.binding!, ownerMemberId: "owner" } }));
     const hostKey = ["sk1", Buffer.from("agent").toString("base64url"), "", Buffer.from("local").toString("base64url"), Buffer.from("host").toString("base64url")].join(":");
     const persisted = [{ agentId: kind === "foreign" ? "worker" : "agent", dshSessionId: "local", loopScopeKey: kind === "local" ? hostKey : "native-scope", syncMode: "synced" as const, updatedAt: "now" }];
     let posts = 0;
@@ -420,6 +430,7 @@ test("ownership discovery cannot admit after disconnect, generation change or st
 
 test("disposing local sync observation while ownership is loading prevents its write", async () => {
   const f = fixture();
+  f.configStore.update(config => ({ ...config, sessionSyncModes: { local: "synced" } }));
   let resolve!: (response: Response) => void;
   let posts = 0;
   let current = true;
@@ -461,5 +472,113 @@ test("native stream retirement readmits only a live, previously admitted local s
     f.configStore.update(config => ({ ...config, enabled: false }));
     await admission.recover("local");
     assert.equal(attached.length, 2, "host disposal and disconnect prevent recovery");
+  } finally { await admission.dispose(); f.clean(); }
+});
+
+test("switching to a Loop-managed model admits the session before its first step", async () => {
+  const f = fixture();
+  const attached: string[] = [];
+  const admission = new LocalSessionAdmission({ ...f, resolveReceipt: async () => f.receipt, fetchImpl: async (url, options) => {
+    const { dshSessionId: id } = JSON.parse(String(options?.body));
+    if (String(url).endsWith("/release")) { f.contexts.delete(id); return Response.json({ attached: false }); }
+    attached.push(id); f.ready(id);
+    return Response.json({ attached: true, dshSessionId: id });
+  } });
+  try {
+    let continued = 0;
+    const decision = { kind: "enter", messages: [] };
+    const next = async () => { continued++; return decision; };
+    // The session was created with another provider, so no admission ran yet.
+    await f.emit("agent/pre-step", { agent: f.agent, modelSelection: { provider: "loop-model-abc", model: "deepseek-v4-pro" }, signal: new AbortController().signal }, next);
+    assert.deepEqual(attached, ["local"], "a Loop-managed route must install its credential before the step");
+    assert.equal(f.contexts.get("local")?.hostSessionOnly, true);
+    assert.equal(continued, 1, "the step decision is preserved");
+    assert.equal(admission.lastError, undefined);
+    // An already-admitted session reuses its credential without another attach.
+    await f.emit("agent/pre-step", { agent: f.agent, modelSelection: { provider: "loop-model-abc", model: "deepseek-v4-pro" }, signal: new AbortController().signal }, next);
+    assert.deepEqual(attached, ["local"]);
+    // Providers that are not Loop-managed never allocate a Loop session.
+    f.contexts.delete("local");
+    await f.emit("agent/pre-step", { agent: f.agent, modelSelection: { provider: "anthropic", model: "claude" }, signal: new AbortController().signal }, next);
+    assert.deepEqual(attached, ["local"], "ordinary providers must not be admitted");
+    assert.equal(continued, 3);
+  } finally { await admission.dispose(); f.clean(); }
+});
+
+test("an auxiliary stream on a Loop-managed model admits the session before the adapter runs", async () => {
+  const f = fixture();
+  const attached: string[] = [];
+  const admission = new LocalSessionAdmission({ ...f, resolveReceipt: async () => f.receipt, fetchImpl: async (url, options) => {
+    const { dshSessionId: id } = JSON.parse(String(options?.body));
+    if (String(url).endsWith("/release")) { f.contexts.delete(id); return Response.json({ attached: false }); }
+    attached.push(id);
+    f.contexts.set(id, {
+      hostSessionOnly: true, agentId: "agent", loopScopeKey: `agent:host:${id}`,
+      loopEnv: { LOOP_DSH_MCP_TOKEN: "session-token" }, baseInstructions: "", developerInstructions: "",
+    });
+    return Response.json({ attached: true, dshSessionId: id });
+  } });
+  try {
+    const next = () => {
+      let seenContext: SessionRuntimeContext | undefined;
+      return {
+        contextAtNext: () => seenContext,
+        iterable: (async function* () {
+          seenContext = f.contexts.get("local");
+          yield { type: "text-delta", index: 0, text: "ok" };
+        })(),
+      };
+    };
+    const run = async (provider: string) => {
+      const gate = next();
+      const iterable = f.listeners.get("llm/stream")!(
+        { provider, model: "deepseek-v4-pro", sessionId: "local", signal: new AbortController().signal },
+        () => gate.iterable,
+      );
+      const chunks = [];
+      for await (const chunk of iterable) chunks.push(chunk);
+      return { chunks, contextAtNext: gate.contextAtNext() };
+    };
+
+    const first = await run("loop-model-abc");
+    assert.deepEqual(attached, ["local"], "the title request must install its Loop credential before the adapter");
+    assert.equal(first.contextAtNext?.loopEnv.LOOP_DSH_MCP_TOKEN, "session-token");
+    assert.deepEqual(first.chunks, [{ type: "text-delta", index: 0, text: "ok" }]);
+
+    // An already-admitted session reuses its credential without another attach.
+    await run("loop-model-abc");
+    assert.deepEqual(attached, ["local"]);
+
+    // Ordinary providers never allocate a Loop session.
+    f.contexts.delete("local");
+    await run("anthropic");
+    assert.deepEqual(attached, ["local"]);
+  } finally { await admission.dispose(); f.clean(); }
+});
+
+test("admission waits for the streamed session/open before reporting ready", async () => {
+  const f = fixture();
+  const admission = new LocalSessionAdmission({ ...f, contextWaitMs: 2_000, resolveReceipt: async () => f.receipt, fetchImpl: async (url, options) => {
+    const { dshSessionId: id } = JSON.parse(String(options?.body));
+    if (String(url).endsWith("/release")) { f.contexts.delete(id); return Response.json({ attached: false }); }
+    // The attach response precedes the streamed session/open.
+    setTimeout(() => f.ready(id), 60);
+    return Response.json({ attached: true, dshSessionId: id });
+  } });
+  try {
+    await admission.ensure(f.agent);
+    assert.equal(f.contexts.get("local")?.hostSessionOnly, true, "ready means the credential is already installed");
+    assert.equal(admission.lastError, undefined);
+  } finally { await admission.dispose(); f.clean(); }
+});
+
+test("an admission that never installs tools is still bounded", async () => {
+  const f = fixture();
+  const admission = new LocalSessionAdmission({ ...f, contextWaitMs: 120, resolveReceipt: async () => f.receipt, fetchImpl: async url => Response.json({ attached: String(url).endsWith("/attach"), dshSessionId: "local" }) });
+  try {
+    const started = Date.now();
+    await admission.ensure(f.agent);
+    assert.ok(Date.now() - started >= 100, "the wait must not spin forever");
+    assert.match(admission.lastError!, /Loop tools are unavailable/);
   } finally { await admission.dispose(); f.clean(); }
 });

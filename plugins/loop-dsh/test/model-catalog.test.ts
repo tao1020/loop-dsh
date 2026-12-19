@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigStore } from "../src/config.js";
-import { LoopModelCatalog } from "../src/model-catalog.js";
+import { LOOP_REQUEST_TIMEOUT_MS, LOOP_RETRY_POLICY, LoopModelCatalog } from "../src/model-catalog.js";
 import type { DshAgentHandle, RuntimeBridge } from "../src/runtime-bridge.js";
 
 test("Loop model metadata uses public provider registration; requests retain exact session credentials", async () => {
@@ -30,6 +30,16 @@ test("Loop model metadata uses public provider registration; requests retain exa
     assert.equal(profile.displayName,"Loop · My model");
     assert.equal(profile.models[0].name,"My model (deepseek-v4-pro)");
     assert.equal(profile.models[0].contextWindow,64000);
+    assert.deepEqual(profile.models[0].input,["text","image"],"Loop omits inputModalities, so image input must be declared for the model picker and pi-ai");
+    assert.equal(profile.streamIdleTimeoutMs,300000,"Loop model profiles keep the five-minute stream idle default");
+    assert.equal(profile.timeoutMs,LOOP_REQUEST_TIMEOUT_MS);
+    assert.equal(profile.timeoutMs,600000);
+    assert.deepEqual(profile.retryPolicy,LOOP_RETRY_POLICY,"Loop's slow upstream timeouts must not chain the default five retries");
+    assert.deepEqual(profile.retryPolicy,{
+      mode:"normal",maxRetries:1,
+      retryableCodes:["EMPTY_RESPONSE","INVALID_TOOL_ARGUMENTS","RATE_LIMIT","SERVER","TRANSPORT"],
+    });
+    assert.equal(profile.reasoning,"high","Loop DeepSeek routes default to High reasoning effort");
     assert.doesNotMatch(JSON.stringify(profile),/private-control|one-token|two-token/);
     const agent={session:{id:"session-one"},model:{current:()=>({provider:route,model:"deepseek-v4-pro"})}} as DshAgentHandle;
     assert.deepEqual(catalog.selection(agent),{modelProfileId:"profile",model:"deepseek-v4-pro"});
@@ -53,7 +63,7 @@ test("Loop model metadata uses public provider registration; requests retain exa
     assert.equal(updated.compat.supportsStore,false);
     assert.equal(updated.compat.maxTokensField,"max_tokens");
     assert.equal(updated.compat.requiresReasoningContentOnAssistantMessages,true);
-    assert.equal(updated.compat.thinkingFormat,"deepseek");
+    assert.equal(updated.compat.thinkingFormat,"openai","Loop rejects the top-level thinking object sent by the deepseek format");
     assert.deepEqual(updated.reasoningEfforts,{low:"high",high:"high",max:"max"});
     delete entries[0]!.chatCompletionsCompatibilityProfile;
     await catalog.refresh();

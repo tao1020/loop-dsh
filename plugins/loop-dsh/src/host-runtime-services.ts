@@ -5,6 +5,7 @@ import { isAbsolute } from "node:path";
 
 import type { DshAgentHandle, SessionOpenRequest } from "./runtime-bridge.js";
 import { createLocalExecutionEpoch } from "./local-execution-epochs.js";
+import { LOOP_REQUEST_TIMEOUT_MS, LOOP_RETRY_POLICY, LOOP_STREAM_IDLE_TIMEOUT_MS } from "./model-catalog.js";
 import { mcpPluginSupportsOnDemand, resolvePiAiProviders } from "./pi-ai-compat.js";
 
 type Dispose = () => void | Promise<void>;
@@ -94,7 +95,11 @@ export async function configureHostSessionServices(
         return next();
       }, { global: true }));
       disposers.push(providers.register(route, {
-        displayName: "Loop session model", api, baseURL, models: [{ id: model }],
+        displayName: "Loop session model", api, baseURL,
+        streamIdleTimeoutMs: LOOP_STREAM_IDLE_TIMEOUT_MS,
+        timeoutMs: LOOP_REQUEST_TIMEOUT_MS,
+        retryPolicy: LOOP_RETRY_POLICY,
+        models: [{ id: model }],
       }));
       if (!agent.model) throw new Error("DSH model selection is unavailable");
       const previous = agent.model.current?.() as Record<string, unknown> | undefined;

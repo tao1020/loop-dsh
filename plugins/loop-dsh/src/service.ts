@@ -403,6 +403,10 @@ export class LoopDshService {
     return updated.value;
   }
 
+  getSessionSyncMode(dshSessionId: string): HostSyncMode {
+    return this.localTurnSync.getSessionSyncMode(dshSessionId);
+  }
+
   async listBindings(agentId?: string): Promise<HostSessionBinding[]> {
     return await this.localTurnSync.listBindings(agentId);
   }
