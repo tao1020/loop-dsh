@@ -70,7 +70,10 @@ test("loaded idle history does not reserve native authorization on creation or r
 
 test("foreign-bound local sessions explain why Loop credentials are unavailable", async () => {
   const f = fixture();
-  const foreignKey = ["sk1", Buffer.from("other-agent").toString("base64url"), "", Buffer.from("local").toString("base64url"), Buffer.from("host").toString("base64url")].join(":");
+  // Host-session bindings left by a previous Agent are stale for this fork's
+  // local admission (covered above); a native conversation owned by another
+  // Agent is genuinely foreign and must still report the unavailable reason.
+  const foreignKey = "native-scope:other-agent";
   const persisted = [{ agentId: "other-agent", dshSessionId: "local", loopScopeKey: foreignKey, syncMode: "synced" as const, updatedAt: "now" }];
   let attached = 0;
   const admission = new LocalSessionAdmission({ ...f, resolveBindings: async () => persisted,
