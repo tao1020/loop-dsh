@@ -18,6 +18,7 @@ test("Loop model metadata uses public provider registration; requests retain exa
   const receipt = {schemaVersion:1,desktopApiVersion:2,pid:process.pid,instanceId:"test",baseUrl:"http://127.0.0.1:12345",controlToken:"private-control"};
   const providers = {register(route:string,profile:unknown) { registered.set(route,profile); const release=()=>{registered.delete(route);};release.replace=(next:unknown)=>{registered.set(route,next);};return release;}};
   const catalog = new LoopModelCatalog({configStore,resolveReceipt:async()=>receipt,
+    sessionUnavailableReason:id=>id==="foreign"?"this session belongs to a different Loop Agent or workspace":undefined,
     bridge:{get isConnected(){return connected;},currentDaemonInstanceId:"test",getSessionContext:id=>contexts.get(id)} as Pick<RuntimeBridge,"isConnected"|"currentDaemonInstanceId"|"getSessionContext">,
     ctx:{get:name=>name==="piAiProviders"?providers:name==="agents"?{get:(id:string)=>id==="child"?{session:{header:{parentSession:"session-one"}}}:undefined}:undefined,
       on:(name,listener,options)=>{assert.equal(name,"llm-pi-ai/request-headers");assert.equal(options?.global,true);hook=listener;return()=>{};}},
@@ -52,6 +53,7 @@ test("Loop model metadata uses public provider registration; requests retain exa
     assert.equal(headersFor("session-one").get("X-Loop-Model-Session-ID"),"session-one");
     assert.equal(headersFor("session-one").get("X-Loop-Model-ID"),"deepseek-v4-pro");
     assert.throws(()=>headersFor("unknown"),/not ready/);
+    assert.throws(()=>headersFor("foreign"),/different Loop Agent or workspace.*Start a new session or select a model outside Loop/);
     assert.throws(()=>headersFor("session-one","https://attacker.example"),/changed/);
     entries[0]!.chatCompletionsCompatibilityProfile = {
       id:"chat_completions_deepseek_v4_thinking_v1",supports_store_false:false,
@@ -63,6 +65,8 @@ test("Loop model metadata uses public provider registration; requests retain exa
     assert.equal(updated.compat.supportsStore,false);
     assert.equal(updated.compat.maxTokensField,"max_tokens");
     assert.equal(updated.compat.requiresReasoningContentOnAssistantMessages,true);
+    assert.equal(updated.compat.supportsDeveloperRole,false);
+    assert.equal(updated.compat.supportsStrictMode,false);
     assert.equal(updated.compat.thinkingFormat,"openai","Loop rejects the top-level thinking object sent by the deepseek format");
     assert.deepEqual(updated.reasoningEfforts,{low:"high",high:"high",max:"max"});
     delete entries[0]!.chatCompletionsCompatibilityProfile;

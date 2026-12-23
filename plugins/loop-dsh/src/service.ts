@@ -289,7 +289,8 @@ export class LoopDshService {
   attachModelCatalog(ctx: CordisLikeContext): () => void {
     this.modelCatalog?.dispose();
     const catalog = new LoopModelCatalog({ ctx, configStore:this.configStore, bridge:this.runtimeBridge,
-      resolveReceipt:async () => (await this.daemonManager.inspectRunningDaemon())?.receipt ?? null, fetchImpl:this.fetchImpl });
+      resolveReceipt:async () => (await this.daemonManager.inspectRunningDaemon())?.receipt ?? null, fetchImpl:this.fetchImpl,
+      sessionUnavailableReason:sessionId => this.localSessions?.sessionUnavailableReason(sessionId) });
     this.modelCatalog = catalog;
     return () => { catalog.dispose(); if (this.modelCatalog === catalog) this.modelCatalog = undefined; };
   }

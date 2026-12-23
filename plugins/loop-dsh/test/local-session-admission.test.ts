@@ -68,6 +68,28 @@ test("loaded idle history does not reserve native authorization on creation or r
   } finally { await admission.dispose(); f.clean(); }
 });
 
+test("foreign-bound local sessions explain why Loop credentials are unavailable", async () => {
+  const f = fixture();
+  const foreignKey = ["sk1", Buffer.from("other-agent").toString("base64url"), "", Buffer.from("local").toString("base64url"), Buffer.from("host").toString("base64url")].join(":");
+  const persisted = [{ agentId: "other-agent", dshSessionId: "local", loopScopeKey: foreignKey, syncMode: "synced" as const, updatedAt: "now" }];
+  let attached = 0;
+  const admission = new LocalSessionAdmission({ ...f, resolveBindings: async () => persisted,
+    resolveReceipt: async () => f.receipt, fetchImpl: async () => { attached++; return Response.json({}); } });
+  try {
+    await admission.ensure(f.agent);
+    assert.equal(attached, 0);
+    assert.match(admission.sessionUnavailableReason("local") ?? "", /different Loop Agent or workspace/);
+    assert.equal(admission.sessionUnavailableReason("other"), undefined);
+    f.configStore.update(config => ({ ...config, connectionGeneration: "next" }));
+    assert.equal(admission.sessionUnavailableReason("local"), undefined);
+    f.configStore.update(config => ({ ...config, connectionGeneration: "next-2" }));
+    await admission.ensure(f.agent);
+    assert.match(admission.sessionUnavailableReason("local") ?? "", /different Loop Agent or workspace/);
+    await admission.reset();
+    assert.equal(admission.sessionUnavailableReason("local"), undefined);
+  } finally { await admission.dispose(); f.clean(); }
+});
+
 test("admitted input stays attached across idle and is reused by the next turn", async () => {
   const f = fixture();
   idleHost(f.agent);

@@ -260,7 +260,7 @@ test(
       assert.equal(snapshot.bridgeConnected, true);
       assert.equal(snapshot.bridgeStatus?.attached, true);
       assert.equal(snapshot.bridgeStatus?.protocolVersion, 1);
-      assert.equal(snapshot.bridgeStatus?.hostVersion, "2.1.13");
+      assert.equal(snapshot.bridgeStatus?.hostVersion, "2.1.14");
 
       // 4. Exercise /api/local/v1/runtimes/deepseek-harness/{bindings,local-turns} on real Go daemon!
       const savedBinding = await service.setSessionSyncMode("dsh-sess-e2e-1", "local_only", {

@@ -1,0 +1,30 @@
+name: Publish release tarball to npm
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (for example v2.1.14)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Download the release tarball
+        run: |
+          curl -sSL --fail -o "$RUNNER_TEMP/loop-dsh.tgz" \
+            "https://github.com/pingkai-loop/loop-dsh/releases/download/${{ inputs.tag }}/loop-dsh.tgz"
+          ls -la "$RUNNER_TEMP/loop-dsh.tgz"
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish "$RUNNER_TEMP/loop-dsh.tgz" --access public

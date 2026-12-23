@@ -84,6 +84,44 @@ test("in-place upgrade retires only a verified idle private daemon and concurren
   }
 });
 
+test("same-version repackaged daemon is retired when idle", {
+  skip: !existsSync(binary) ? `Compiled headless binary not found: ${binary}` : false,
+}, async () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-repackage-"));
+  const store = new ConfigStore(join(root, "profile"));
+  const dir = join(root, "package", "daemon");
+  mkdirSync(dir, { recursive: true });
+  const entries = [{ name: loopBinaryFilename(), content: readFileSync(binary) }];
+  const install = (bytes: Buffer) => {
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(join(dir, "loop.tar.zst"), bytes);
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ schemaVersion: 1, artifacts: [{
+      platform: process.platform, arch: process.arch, version: "2.1.7", archive: "loop.tar.zst", sha256,
+    }] }));
+    return `loop-dsh:2.1.7:${sha256}`;
+  };
+  const options = { configStore: store, bundledDaemonDir: dir };
+  const previous = new DaemonManager(options), current = new DaemonManager(options);
+  try {
+    const originalOwner = install(buildTarZst(entries));
+    const old = await previous.ensureDaemonRunning();
+    assert.equal(old.receipt.ownerId, originalOwner);
+    const repackaged = buildTarZst([{ ...entries[0]!, mode: 0o700 }]);
+    const expectedOwner = install(repackaged);
+    // Same version but different archive fingerprint is an upgrade, not a
+    // "different plugin daemon" hard failure.
+    await assert.rejects(current.inspectRunningDaemon(), DaemonUpgradeRequired);
+    const started = await current.ensureDaemonRunning();
+    assert.equal(started.receipt.ownerId, expectedOwner);
+    assert.notEqual(started.receipt.pid, old.receipt.pid);
+    assert.throws(() => process.kill(old.receipt.pid, 0), /ESRCH/);
+    process.kill(started.receipt.pid, 0);
+  } finally {
+    await Promise.all([previous.stopOwnedDaemon(), current.stopOwnedDaemon()]);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("packaged real Daemon starts from an empty home without binary PATH or downloads and is reused", {
   skip: !existsSync(binary) ? `Compiled headless binary not found: ${binary}` : false,
 }, async () => {

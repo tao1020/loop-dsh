@@ -279,7 +279,7 @@ export class RuntimeBridge {
     const hello = {
       type: "host.hello",
       protocolVersion: 1,
-      hostVersion: this.options.hostVersion ?? "2.1.13",
+      hostVersion: this.options.hostVersion ?? "2.1.14",
       dshHome: this.options.dshHome,
       capabilities: [...DSH_REQUIRED_CAPABILITIES, ...(this.options.resolveConversation ? ["host.conversation.resolve"] : [])],
       localTurnSync: this.options.resolveLocalTurnSync?.(),
@@ -918,7 +918,7 @@ export class RuntimeBridge {
             },
             serverInfo: {
               name: "loop-dsh",
-              version: this.options.hostVersion ?? "2.1.13",
+              version: this.options.hostVersion ?? "2.1.14",
             },
           });
           return;

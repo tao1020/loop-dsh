@@ -86,7 +86,7 @@ export class DaemonUpgradeRequired extends DaemonCompatibilityError {
   constructor(receipt: DaemonReceipt, readonly previousChecksum: string) {
     super(receipt);
     this.name = "DaemonUpgradeRequired";
-    this.message = "An older Loop for DSH daemon is running. Close other DSH hosts using this profile to let the plugin update it.";
+    this.message = "The running Loop for DSH daemon does not match this plugin's bundled build. Close other DSH hosts using this profile to let the plugin update it.";
   }
 }
 
@@ -647,8 +647,12 @@ export class DaemonManager {
       if (!isReceiptProcessAlive(receipt)) return null;
       if (receipt.ownerId?.startsWith("loop-dsh:")) {
         const previous = /^loop-dsh:([^:]+):([0-9a-f]{64})$/.exec(receipt.ownerId);
-        if (previous && compareDaemonVersions(previous[1]!, this.bundleArtifact().version) === -1) {
-          throw new DaemonUpgradeRequired(receipt, previous[2]!);
+        if (previous) {
+          const comparison = compareDaemonVersions(previous[1]!, this.bundleArtifact().version);
+          const repackaged = comparison === 0 && previous[2]! !== platformFingerprint(this.bundleArtifact());
+          if (comparison === -1 || repackaged) {
+            throw new DaemonUpgradeRequired(receipt, previous[2]!);
+          }
         }
         throw new Error("A different plugin daemon is active. Update this DSH host to the same plugin package as the other hosts using this profile.");
       }

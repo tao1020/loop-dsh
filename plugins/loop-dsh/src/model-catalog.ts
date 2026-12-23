@@ -60,6 +60,7 @@ export class LoopModelCatalog {
     resolveReceipt(): Promise<DaemonReceipt | null>;
     fetchImpl?: typeof fetch;
     loadPiAiPlugin?: () => Promise<unknown>;
+    sessionUnavailableReason?: (sessionId: string) => string | undefined;
   }) {
     this.disposeHeaders = options.ctx.on?.("llm-pi-ai/request-headers", (call: {provider:string;model:string;sessionId?:string;baseURL:string}, headers:Headers, next:()=>Headers) => {
       if (!isLoopModelProvider(call.provider)) return next();
@@ -69,13 +70,21 @@ export class LoopModelCatalog {
       let id = call.sessionId ?? "";
       const seen = new Set<string>();
       const agents = this.options.ctx.get ? this.options.ctx.get("agents") as CordisLikeContext["agents"] : this.options.ctx.agents;
+      let unavailableReason: string | undefined;
       let context = this.options.bridge.getSessionContext(id);
       while (!context && id && !seen.has(id)) {
+        unavailableReason ??= this.options.sessionUnavailableReason?.(id);
         seen.add(id);
         id = agents?.get?.(id)?.session.header?.parentSession ?? "";
         context = this.options.bridge.getSessionContext(id);
       }
-      if (!context?.loopEnv.LOOP_DSH_MCP_TOKEN) throw new Error("The selected Loop model is not ready in this session. Check the Loop connection and retry.");
+      if (!context?.loopEnv.LOOP_DSH_MCP_TOKEN) {
+        unavailableReason ??= id ? this.options.sessionUnavailableReason?.(id) : undefined;
+        if (unavailableReason) {
+          throw new Error(`The selected Loop model cannot be used in this session: ${unavailableReason}. Start a new session or select a model outside Loop.`);
+        }
+        throw new Error("The selected Loop model is not ready in this session. Check the Loop connection and retry.");
+      }
       headers.set("Authorization", `Bearer ${context.loopEnv.LOOP_DSH_MCP_TOKEN}`);
       headers.set("X-Loop-Control-Token", receipt.controlToken);
       headers.set("X-Loop-Host-Session-ID", id);
@@ -146,6 +155,9 @@ export class LoopModelCatalog {
             supportsStore: contract.supports_store_false,
             maxTokensField: contract.output_token_field,
             requiresReasoningContentOnAssistantMessages: contract.assistant_tool_call_reasoning_replay === "required",
+            // The DeepSeek profile accepts reasoning_effort only; pi-ai's
+            // "deepseek" thinking format would also send top-level thinking,
+            // which MaaS preflight rejects for chat_completions.
             ...(contract.id === "chat_completions_deepseek_v4_thinking_v1" ? {
               // "deepseek" sends a top-level `thinking` object, which Loop's
               // resolver rejects as an unknown field. "openai" expresses the

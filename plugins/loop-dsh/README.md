@@ -1,19 +1,36 @@
-# `@pingkai/loop-dsh`
+# Loop for DeepSeek Harness
 
-Connect DeepSeek Harness (DSH) to Loop through the native Machine → Loop Daemon → attached Runtime → Agent path.
+把 DeepSeek Harness 接入 Loop：搜索团队知识、使用 Loop 模型与 Skills、指派任务、追踪进度、双向同步会话——都在同一个对话里。
 
-**Requirements**: DeepSeek Harness **`>=0.2.2-rc.5`** (supports public `0.2.2-rc.5` Desktop/CLI builds as well as `0.2.3-alpha.3+`) and Node.js **`>=24.9.0`**.
+## 快速开始
 
-- **OAuth 2.1 + PKCE Bootstrap** (`/api/v1/auth/oauth/{register,authorize,token,bootstrap/context,bootstrap}`)
-- **Plugin-owned Loop Daemon**. The plugin verifies its bundled platform archive and starts one headless daemon in its private profile. It reuses a running instance only when the receipt identifies the same packaged daemon.
-- **Attached `deepseek-harness` Runtime Bridge** (pure HTTP/SSE via `http://127.0.0.1:<port>/api/local/v1/runtimes/deepseek-harness/attachments` with `X-Loop-Control-Token`)
-- **Native Loop tools**: local DSH root sessions obtain scoped Exec/MCP capabilities through daemon admission; subagents inherit their parent's authority. Loop owns business authorization and Agent attribution.
-- **Bidirectional Session Sync** (`POST /api/local/v1/runtimes/deepseek-harness/{bindings,local-turns}` with `synced` / `local_only` session controls, incoming channel/thread/DM workspace mapping, and echo suppression)
+1. **安装插件**：在 DSH 的 **Plugins → 插件市场** 搜索 **Loop** / **loop-dsh** 安装；或从 Release 下载 `loop-dsh.tgz` 后手动安装。
+2. **登录**：打开 **Settings → Loop**，选择 Loop 服务器并登录。
+3. **开始使用**：插件会自动配置私有 Loop Daemon、附加 `deepseek-harness` Runtime，并开启双向会话同步。
 
-Open **Settings → Loop**, select the Loop server and sign in. The panel shows the current workspace, Agent, connection and sync state, with reconnect, disconnect, upgrade and workspace navigation. Use the same DSH home for CLI operations: `loop-dsh status --dsh-home /absolute/dsh-home`.
+## 特性
 
-The private profile defaults to `<stateDir>/daemon`. An explicit data root uses `<root>/dsh-daemon`. The verified executable lives at `bin/<archive-sha256>/loop` (`loop.exe` on Windows). Universal releases include all six supported OS/CPU targets in two zstd groups. The plugin verifies the selected group and executable offline. A platform archive includes the daemon for that target.
+- 🔐 OAuth 2.1 + PKCE 登录引导
+- 🧩 插件自管 Loop Daemon（内置平台压缩包、自动校验）
+- 🔌 附加 `deepseek-harness` Runtime Bridge（纯 HTTP/SSE）
+- 🛠️ 原生 Loop 工具（受限 Exec / MCP，子代理继承父代理权限）
+- 🔄 双向会话同步（`synced` / `local_only`、入站 channel/thread/DM 映射、回声抑制）
 
-Install the update directly in Settings → Plugins. When the updated plugin loads, it automatically replaces an idle older private daemon and reconnects using the saved Machine. If another DSH host still uses that profile, close it after its work finishes. The connected profile retries automatically. You can also select **Upgrade Loop Daemon** in Settings → Loop or run `loop-dsh upgrade`.
+## 环境要求
 
-OAuth tokens only authorize login/bootstrap. Workspace, message, task, knowledge and MCP operations run through Loop Daemon under the Agent's own identity. `local_only` prevents local transcript upload; disconnect disables this plugin's attachment without deleting shared Machine credentials or stopping the shared daemon. A queued sync receipt does not prove server delivery.
+- DeepSeek Harness **`>=0.2.2-rc.5`**（兼容 `0.2.3-alpha.3+`）
+- Node.js **`>=24.9.0`**
+
+## 更新
+
+直接在 **Settings → Plugins** 安装新版本即可，无需卸载。新版会自动替换空闲的旧 daemon，并用已保存的 Machine 重新连接。
+
+## CLI
+
+```bash
+npx loop-dsh status --dsh-home /absolute/dsh-home
+```
+
+## 隐私
+
+`local_only` 会阻止上传本地会话记录；断开连接不会删除共享的 Machine 凭据或停止共享 daemon。

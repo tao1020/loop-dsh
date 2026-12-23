@@ -17,6 +17,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+          registry-url: https://registry.npmjs.org
           cache: npm
           cache-dependency-path: plugins/loop-dsh/package-lock.json
       - name: Check release metadata
@@ -101,3 +102,7 @@ jobs:
           for archive in "$RUNNER_TEMP"/loop-daemon/loop_*.tar.*; do
             gh release delete-asset "$RELEASE_TAG" "$(basename "$archive")" --yes
           done
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish "$RUNNER_TEMP/loop-release-package" --access public
