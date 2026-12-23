@@ -5,7 +5,7 @@
  * not arrived within five minutes (`headersTimeout`), and a streaming body
  * without progress for five minutes (`bodyTimeout`). Loop's gateway can wait
  * well past that for a reasoning model's first token, which is why Loop model
- * routes register a 15-minute stream idle timeout. DSH's pi-ai adapter passes
+ * routes use an explicit stream idle watchdog. DSH's pi-ai adapter passes
  * no custom undici dispatcher, so requests to the local Loop daemon would
  * otherwise die at five minutes with UND_ERR_HEADERS_TIMEOUT.
  *
@@ -16,6 +16,7 @@
  *
  * @module loop-dsh/loop-model-fetch
  */
+import { createTimingLog } from "./model-timing-log.js";
 import http from "node:http";
 import https from "node:https";
 import { Readable } from "node:stream";
@@ -292,7 +293,11 @@ export function installLoopModelFetch(): () => void {
   if (state === undefined) {
     const base = globalThis.fetch;
     if (typeof base !== "function") return () => {};
-    const wrapper = createLoopModelFetch(base as FetchLike);
+    const persist = createTimingLog();
+    const wrapper = createLoopModelFetch(base as FetchLike, (sample) => {
+      void persist(sample);
+      console.info("[loop-dsh] model timing", JSON.stringify(sample));
+    });
     state = { count: 0, base: base as FetchLike, wrapper };
     setInstallState(state);
     (globalThis as { fetch: FetchLike }).fetch = wrapper;
