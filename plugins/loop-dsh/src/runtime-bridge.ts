@@ -279,7 +279,7 @@ export class RuntimeBridge {
     const hello = {
       type: "host.hello",
       protocolVersion: 1,
-      hostVersion: this.options.hostVersion ?? "2.1.16",
+      hostVersion: this.options.hostVersion ?? "2.1.17",
       dshHome: this.options.dshHome,
       capabilities: [...DSH_REQUIRED_CAPABILITIES, ...(this.options.resolveConversation ? ["host.conversation.resolve"] : [])],
       localTurnSync: this.options.resolveLocalTurnSync?.(),
@@ -918,7 +918,7 @@ export class RuntimeBridge {
             },
             serverInfo: {
               name: "loop-dsh",
-              version: this.options.hostVersion ?? "2.1.16",
+              version: this.options.hostVersion ?? "2.1.17",
             },
           });
           return;
@@ -1381,6 +1381,7 @@ interface DshSessionController {
 /** Reconstruct delivery facts from DSH's durable inbox and transcript, including after host restart. */
 function inputStatus(agent: DshAgentHandle, clientInputId: string, identity?: { agentId: string; loopScopeKey: string }): InputStatus {
   let found: (InputStatus & { turn?: number }) | undefined;
+  let admitting = false;
   let turn: number | undefined;
   const inbox: Record<string, DshUserMessage[]> = { "next-turn": [], "next-step": [] };
   const remember = (message: DshUserMessage): boolean => {
@@ -1398,6 +1399,7 @@ function inputStatus(agent: DshAgentHandle, clientInputId: string, identity?: { 
       const inserted = (data.inserted ?? []) as DshUserMessage[];
       const removed = target.splice(Number(data.start), Number(data.removedCount ?? 0), ...inserted);
       for (const message of inserted) if (remember(message)) {
+        admitting = false;
         found!.status = "queued";
         delete found!.outcome;
         delete found!.turn;
@@ -1406,10 +1408,17 @@ function inputStatus(agent: DshAgentHandle, clientInputId: string, identity?: { 
         if (data.outcome === "canceled") {
           found!.status = "terminal";
           found!.outcome = { kind: "canceled" };
-        } else found!.turn = turn;
+        } else admitting = true;
       }
     }
+    // Mirror DSH's admitting projection: a claim is not a durable user message.
+    if (admitting && found && (event.type === "request/context" || event.type === "step/end" || event.type === "turn/end")) {
+      admitting = false;
+      found.status = "terminal";
+      found.outcome = { kind: "canceled" };
+    }
     if (event.type === "user/message" && remember(event.data as unknown as DshUserMessage)) {
+      admitting = false;
       found!.status = "surfaced";
       found!.turn = turn;
     }
