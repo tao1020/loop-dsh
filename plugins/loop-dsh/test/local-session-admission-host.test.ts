@@ -30,7 +30,9 @@ test("installed DSH maintenance precedes tool capture and keeps tools across idl
   try {
     const nativeTools = existsSync(join(packages, "dsh-tool-registry-native", "lib/index.js"))
       ? "dsh-tool-registry-native" : "dsh-tool-executor-native";
-    for (const name of ["dsh-llm", "dsh-session", "dsh-session-projection", "dsh-system-prompt", "dsh-tools", nativeTools, "dsh-agent", "dsh-agent-loop"]) {
+    const sessions = existsSync(join(packages, "dsh-session-store", "lib/index.js"))
+      ? ["dsh-session-store", "dsh-session-data-persisted"] : ["dsh-session"];
+    for (const name of ["dsh-llm", ...sessions, "dsh-session-projection", "dsh-system-prompt", "dsh-tools", nativeTools, "dsh-agent", "dsh-agent-loop"]) {
       const module = await load(name);
       await ctx.plugin(module.default ?? module, name === "dsh-agent-loop" ? { agents: [] } : {});
     }
@@ -69,7 +71,10 @@ test("installed DSH maintenance precedes tool capture and keeps tools across idl
         return Response.json({ attached: true, dshSessionId: id });
       },
     });
-    const agent = await ctx.agentLoop.create("host-root", { provider: "capture", model: "capture" }, { cwd: root });
+    const agentOptions = { provider: "capture", model: "capture" };
+    const agent = ctx.agentLoop.create
+      ? await ctx.agentLoop.create("host-root", agentOptions, { cwd: root })
+      : (await ctx.agents.create({ sessionId: "host-root", agentOptions, meta: { cwd: root } })).agent;
     assert.equal(attached, 0);
     const send = () => agent.followup(llm.createUserMessage({ content: [{ type: "text", text: "capture" }], source: { kind: "user" } }));
     send();

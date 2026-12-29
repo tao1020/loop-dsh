@@ -101,9 +101,6 @@ jobs:
             "dist/loop-daemon-$RELEASE_TAG-all-platforms.zip" "dist/loop-daemon-$RELEASE_TAG-all-platforms.zip.sha256" \
             "dist/loop-daemon-$RELEASE_TAG-all-platforms.tar.xz" "dist/loop-daemon-$RELEASE_TAG-all-platforms.tar.xz.sha256" --clobber
           gh release edit "$RELEASE_TAG" --verify-tag --draft=false --title "Loop for DSH $RELEASE_TAG" --notes-file "docs/releases/$RELEASE_TAG.md" --latest
-          for archive in "$RUNNER_TEMP"/loop-daemon/loop_*.tar.*; do
-            gh release delete-asset "$RELEASE_TAG" "$(basename "$archive")" --yes
-          done
       - name: Publish to npm
         if: env.NPM_TOKEN != ''
         env:

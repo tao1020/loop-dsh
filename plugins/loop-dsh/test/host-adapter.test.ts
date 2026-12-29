@@ -543,6 +543,34 @@ test("Durable input status distinguishes queued, canceled, and unknown messages 
   assert.deepEqual(await adapter.getInputStatus!("session-1", "unknown"), { status: "absent" });
 });
 
+test("Durable input replay cancels uncommitted admissions but preserves requeued and committed inputs", async () => {
+  for (const boundary of ["request/context", "step/end", "turn/end"]) {
+    const fixture = hostFixture();
+    const status = () => fixtureAdapter(fixture).getInputStatus!("session-1", "input-1");
+    const message = { id: "message-1", role: "user", content: [{ type: "text", text: "hello" }], source: { kind: LOOP_RUNTIME_SOURCE_KIND, clientInputId: "input-1" } };
+    const enqueue = () => fixture.append("agent/inbox/spliced", { target: "next-turn", start: 0, inserted: [message] });
+    const claim = () => fixture.append("agent/inbox/spliced", { target: "next-turn", start: 0, removedCount: 1, inserted: [] });
+    enqueue();
+    fixture.append("turn/start", { turn: 0 });
+    claim();
+    assert.equal((await status()).status, "queued");
+    fixture.append(boundary, { turn: 0 });
+    assert.deepEqual((await status()).outcome, { kind: "canceled" }, boundary);
+    enqueue();
+    fixture.append("turn/start", { turn: 1 });
+    claim();
+    enqueue();
+    fixture.append("step/end", { turn: 1 });
+    assert.equal((await status()).status, "queued");
+    claim();
+    fixture.append("user/message", message);
+    fixture.append("request/context", { turn: 1 });
+    assert.equal((await status()).status, "surfaced");
+    fixture.append("turn/end", { turn: 1, reason: { kind: "completed" } });
+    assert.deepEqual((await status()).outcome, { kind: "turn", reason: { kind: "completed" } });
+  }
+});
+
 test("Session open handles public error results, preserves the exact identity, and forwards cwd and current CLI path", async () => {
   const fixture = hostFixture();
   fixture.ctx.agents = { get: () => undefined };
